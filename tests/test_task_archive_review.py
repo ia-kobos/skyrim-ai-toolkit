@@ -274,6 +274,7 @@ def test_configured_archive_scope_remains_eligible(tmp_path):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows recycler")
 def test_recycler_propagates_native_refusal_without_a_capacity_estimate(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "tools"))
     h, cfg = entry_config(tmp_path)
     from modding_harness import windows_recycle
 
