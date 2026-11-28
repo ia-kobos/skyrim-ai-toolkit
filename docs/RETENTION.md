@@ -295,9 +295,8 @@ it; if it is right, put that fingerprint in `approved_sha256`. You approve each 
 run. `"daily_enabled": false` turns the daily run off; `python tools/housekeep.py announce` shows what the hook would
 print right now.
 
-Nothing it removes ever makes Windows ask "delete permanently?": an item the Recycle Bin cannot take (a network
-location, a path longer than 259 characters, something bigger than the bin's limit) is left where it is and listed
-in the summary for you to decide.
+Windows receives each eligible item through its recycle-only operation. Housekeep verifies the returned
+payload for each item and reports refusals individually. Windows applies its normal Bin retention policy.
 
 ### The archive
 

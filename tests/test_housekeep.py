@@ -750,7 +750,10 @@ def test_off_windows_the_bin_leaves_everything_in_place_and_says_so(tmp_path, mo
     def no_shell(*a, **k):                     # never the real bin from a test, even if the platform check moved
         raise AssertionError("the Recycle Bin shell call ran")
 
-    monkeypatch.setattr(hk.subprocess, "run", no_shell)
+    monkeypatch.syspath_prepend(str(TOOL.parent))
+    from modding_harness import windows_recycle
+
+    monkeypatch.setattr(windows_recycle, "recycle", no_shell)
     res = hk.recycle([d])
     assert d.is_dir()
     assert "left in place" in res[str(d)], res
@@ -997,7 +1000,10 @@ def _only(monkeypatch, trigger, tmp_path):
     def no_shell(*a, **k):
         raise AssertionError("the Recycle Bin shell call ran")
 
-    monkeypatch.setattr(hk.subprocess, "run", no_shell)
+    monkeypatch.syspath_prepend(str(TOOL.parent))
+    from modding_harness import windows_recycle
+
+    monkeypatch.setattr(windows_recycle, "recycle", no_shell)
 
 
 @pytest.mark.parametrize("trigger", ["PYTEST_CURRENT_TEST", "HARNESS_FIXTURE_ROOT"])
@@ -1241,7 +1247,5 @@ def test_the_tool_never_deletes_permanently():
     for call in ("os.unlink(", "os.remove(", "shutil.rmtree(", ".unlink(", "os.rmdir(", ".rmdir(",
                  "FileSystem]::Delete"):                    # the VB call: its 'OnlyErrorDialogs' skips the nuke prompt
         assert call not in src, call
-    import re
-    flags = re.findall(r"fFlags = ([^}]+?) \}", src)         # the expression itself, never a comment about it
-    assert len(flags) == 1, flags
-    assert {"0x4000", "0x40"} <= set(re.findall(r"0x[0-9A-Fa-f]+", flags[0])), flags  # nuke warning + undo
+    assert "SHFileOperationW" not in src
+    assert "from modding_harness.windows_recycle import recycle" in src
