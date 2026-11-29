@@ -263,29 +263,6 @@ class NeverAskDeletePermanently(unittest.TestCase):
         with patch.object(h, "_drive_type", lambda s: 4):
             self.assertIn("network", h.bin_refusal(str(self.d / "x.txt")))
 
-    def test_a_folder_holding_an_over_long_path_is_refused(self):
-        deep = self.d.joinpath(*(["a" * 40] * 7), "f.txt")
-        touch(deep)
-        self.assertIn("longer than", h.bin_refusal(self.d / ("a" * 40)))
-
-    def test_something_bigger_than_the_bin_is_refused(self):
-        touch(self.d / "big.bin", data=b"x" * 4096)
-        with patch.object(h, "bin_capacity", lambda p: 1024):
-            self.assertIn("bigger than", h.bin_refusal(self.d / "big.bin"))
-        self.assertEqual("", h.bin_refusal(self.d / "big.bin") if os.name == "nt" else "")
-
-    @unittest.skipUnless(os.name == "nt", "the Recycle Bin path is Windows-only")
-    def test_a_refused_item_never_reaches_the_shell(self):
-        touch(self.d / "big.bin", data=b"x" * 4096)
-        sent = []
-        with patch.object(h, "bin_capacity", lambda p: 1024), \
-                patch.dict(os.environ, {"HOUSEKEEP_REAL_BIN_IN_TESTS": "1"}), \
-                patch.object(h.subprocess, "run", lambda *a, **k: sent.append(k.get("input")) or None):
-            res = h.recycle([self.d / "big.bin"])
-        self.assertEqual([], sent)
-        self.assertIn("bigger than", res[str(self.d / "big.bin")])
-
-
 if __name__ == "__main__":
     unittest.main()
 

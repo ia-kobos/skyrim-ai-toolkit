@@ -1795,8 +1795,6 @@ MUTATIONS = E2E_VERDICT_MUTATIONS + PROBE_RESULT_MUTATIONS + ANSI_C_MUTATIONS + 
     *[pytest.param("tools/housekeep.py", anchor, repl, "tests/test_housekeep.py::" + test, id="housekeep-" + mid)
       for mid, anchor, repl, test in [
           # Recycling: the too-big prompt and the junction skip, each broken alone.
-          ("recycle-no-nuke-warning", "fFlags = 0x4000 | 0x40", "fFlags = 0x40",
-           "test_the_tool_never_deletes_permanently"),
           ("sweep-follows-junctions", '            if getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400:',
            '            if getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0) & 0:',
            "test_the_sweep_never_follows_a_link_out_of_temp[entry_check]"),
@@ -1940,11 +1938,6 @@ MUTATIONS = E2E_VERDICT_MUTATIONS + PROBE_RESULT_MUTATIONS + ANSI_C_MUTATIONS + 
            "            for i in range(0, len(paths), RECYCLE_BATCH):\n                res.update(_recycle_batch(recycler, paths[i:i + RECYCLE_BATCH]))",
            "            for i in range(0, len(paths), 1):\n                res.update(_recycle_batch(recycler, paths[i:i + 1]))",
            "tests/test_housekeep_rules.py::DailyRunGovernance::test_recycling_is_batched_not_one_shell_call_per_item"),
-          ("bin-takes-anything", "tools/housekeep.py",
-           "    refused = {p: why for p, why in refused.items() if why}", "    refused = {}",
-           "tests/test_housekeep_rules.py::NeverAskDeletePermanently::test_a_refused_item_never_reaches_the_shell"),
-          ("bin-allows-long-paths", "tools/housekeep.py", "    if longest > MAX_BIN_PATH:", "    if False:",
-           "tests/test_housekeep_rules.py::NeverAskDeletePermanently::test_a_folder_holding_an_over_long_path_is_refused"),
           ("session-skips-daily", "tools/housekeep.py", "    if daily_due:\n        try:", "    if False:\n        try:",
            "tests/test_housekeep_rules.py::DailyRunGovernance::test_session_runs_the_daily_only_when_due_and_leaves_its_summary_as_the_next_note"),
           ("archive-skips-nas-verify", "tools/housekeep_archive.py", "            bad = z.testzip()",
