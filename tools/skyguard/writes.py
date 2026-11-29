@@ -866,11 +866,22 @@ def _ends(text: str, at: int) -> bool:
     return at >= len(text) or text[at] in _TEXT_END
 
 
+# Review of 3f10839 (R1): a backtick escape outside the special ones (`` `n ``, `` `t ``, ...) is the plain character
+# (`"`Data"` is `Data`).
+_ESCAPED = re.compile("`(?![0abefnrtuv])")
+
+
+def text_variants(command: str) -> List[str]:
+    """The command text, then with string concatenations joined, then with backtick escapes decoded too: the readings
+    the fail-closed scan looks through (`('Da'+'ta')`, `"`Data"`)."""
+    joined = _CONCAT.sub("", command)
+    return list(dict.fromkeys((command, joined, _ESCAPED.sub("", joined))))
+
+
 def protected_in_text(command: str, roots) -> str:
     """The basename of a protected root folder (is_protected_folder: a root or an ancestor of one with at least two
     components, the install's Data, the settings folder's Saves) that the command text spells whole; "" if none."""
-    base = re.sub(r"/{2,}", "/", command.replace("\\", "/").lower())
-    for t in (base, _CONCAT.sub("", base)):
+    for t in text_variants(re.sub(r"/{2,}", "/", command.replace("\\", "/").lower())):
         for kind, dirs in (("install", roots.install_dirs), ("config", roots.config_dirs)):
             for d in dirs:
                 root = (d or "").lower().rstrip("/")
@@ -1054,7 +1065,7 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
                 hit = protected_in_text(text, roots)
                 if hit:
                     moved.append(hit)
-                for w in splat_words(text):
+                for w in (w for variant in text_variants(text) for w in splat_words(variant)):
                     a = targets.resolve_operand(e, w, cwd, env)
                     if is_protected_folder(a, roots):
                         moved.append(posixpath.basename(a.rstrip("/")) or a)

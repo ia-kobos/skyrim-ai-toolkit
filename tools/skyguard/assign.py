@@ -151,7 +151,63 @@ _PS_VAR_CMDLET = re.compile(r"(?<![\w-])(?:set|new|get|clear|remove)-variable(?!
 # (`set p ...`, Set-Variable's alias, is counted as a write of p by write_counts, which every resolution checks.)
 _PS_DASH = "-\u2013\u2014\u2015"
 _PS_TEE_VAR = re.compile(r"[" + _PS_DASH + r"]va[a-z]{0,6}(?![\w-])", re.IGNORECASE)
-_PS_KEY_SET = re.compile(r"(?:^|(?<=[\s;{(@]))([A-Za-z]{2,32})[ \t]{0,64}=(?!=)")
+# Review of 3f10839 (narrowing): such a key counts only inside a `@{...}` table (read with its quotes, so `"Error = $e"`,
+# `docker -e VAR=1` and `curl -d in=1` are not keys) or set on a variable (`$h.OutVariable =`, `$h['ov'] =`,
+# `$h.Add('ov', ...)`), which a splat (`Get-Item x @h`) then hands over.
+_SQ = "'\u2018\u2019\u201a\u201b"
+_DQ = '"\u201c\u201d\u201e'
+_TABLE_KEY = re.compile("[ \t\r\n;]*[" + _SQ + _DQ + "]?([A-Za-z]{2,32})[" + _SQ + _DQ + "]?[ \t]{0,64}=(?!=)")
+_MEMBER_KEY = re.compile("\\$[A-Za-z_][A-Za-z0-9_]{0,63}(?:\\.([A-Za-z]{2,32})[ \t]{0,64}=(?!=)"
+                         "|\\[[ \t]{0,64}[" + _SQ + _DQ + "]?([A-Za-z]{2,32})[" + _SQ + _DQ + "]?[ \t]{0,64}\\][ \t]{0,64}=(?!=)"
+                         "|\\.add\\([ \t]{0,64}[" + _SQ + _DQ + "]?([A-Za-z]{2,32}))", re.IGNORECASE)
+
+
+def _variable_word(word: str) -> bool:
+    """A common variable parameter, by name or alias or a prefix of one (`OutVariable`, `ov`, `outvar`, `Variable`)."""
+    w = word.lower()
+    return w in _PS_VAR_ALIASES or any(v.startswith(w) for v in _PS_VAR_PARAMS + ("variable",))
+
+
+def _variable_key(text: str) -> bool:
+    """A common variable parameter as a key of a `@{...}` table, or set on a hashtable variable (see above). Linear: one
+    pass that tracks quotes, comments and nested braces."""
+    if any(_variable_word(next(g for g in m.groups() if g)) for m in _MEMBER_KEY.finditer(text)):
+        return True
+    stack, i, n = [], 0, len(text)
+
+    def key_at(j: int) -> bool:
+        m = _TABLE_KEY.match(text, j)
+        return bool(m) and _variable_word(m.group(1))
+    while i < n:
+        c = text[i]
+        if c in _SQ:
+            i += 1
+            while i < n and not (text[i] in _SQ and not text.startswith("''", i)):
+                i += 2 if text.startswith("''", i) else 1
+        elif c in _DQ:
+            i += 1
+            while i < n and text[i] not in _DQ:
+                i += 2 if text[i] == "`" else 1
+        elif c == "`":
+            i += 1
+        elif c == "#" and (i == 0 or text[i - 1].isspace()):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        elif c == "@" and text.startswith("{", i + 1):
+            stack.append("table")
+            if key_at(i + 2):
+                return True
+            i += 1
+        elif c == "{":
+            stack.append("block")
+        elif c == "}":
+            if stack:
+                stack.pop()
+        elif c in ";\n" and stack and stack[-1] == "table" and key_at(i + 1):
+            return True
+        i += 1
+    return False
 _PS_PSDEFAULT = re.compile(r"psdefaultparametervalues", re.IGNORECASE)
 _PS_WORDS = re.compile(r"variable:|\[ref\]|psvariable|sessionstate|invokescript|\.value\s{0,64}=(?!=)"
                        r"|(?<![\w-])(?:iex|invoke-expression)(?![\w-])|\$\{?(?:script|global|private|using|local):"
@@ -220,10 +276,8 @@ def poisoned(text: str, dialect: str, evals=None) -> str:
             p = m.group(1).lower()
             if p in _PS_VAR_ALIASES or any(v.startswith(p) for v in _PS_VAR_PARAMS):
                 return "variable-parameter"
-        for m in _PS_KEY_SET.finditer(t):
-            p = m.group(1).lower()
-            if p in _PS_VAR_ALIASES or any(v.startswith(p) for v in _PS_VAR_PARAMS + ("variable",)):
-                return "variable-key"
+        if _variable_key(_CONT.sub("", text)):
+            return "variable-key"
         if _PS_PSDEFAULT.search(t):
             return "psdefaultparametervalues"
     if dialect == "bash":
@@ -463,6 +517,15 @@ _PS_HASH_CONST = re.compile(r"\$(?:true|false|null)(?![\w:])", re.IGNORECASE)
 _PS_HASH_END = re.compile(r"[ \t\r\n;]*\}")
 _PS_HASH_SEP = re.compile(r"[ \t]{0,64}[;\r\n}]")
 _PS_HASH_TAIL = re.compile(r"[ \t]{0,64}(?:[;\r\n]|\Z)")
+# Review of 3f10839 (B2): PowerShell 7 carries a pipeline on when the next line that holds code starts with `|`.
+_PS_NEXT_CODE = re.compile(r"(?:[ \t\r]*(?:#[^\n]*)?\n)*[ \t\r]*")
+
+
+def _continued(text: str, at: int) -> bool:
+    """After the table's line ends at `at`: the next line holding code continues it (`| ...`), or a block comment
+    hides what follows (`<#`)."""
+    j = _PS_NEXT_CODE.match(text, at).end()
+    return text.startswith("|", j) or text.startswith("<#", j)
 
 
 @functools.lru_cache(maxsize=256)
@@ -485,7 +548,8 @@ def ps_splat(text: str, name: str) -> Optional[Dict[str, str]]:
         end = _PS_HASH_END.match(text, i)
         if end:
             # Review H1: the table must be the whole value (`@{..} + @{LiteralPath=..}`, `@{..} | % {...}` are not).
-            return out if _PS_HASH_TAIL.match(text, end.end()) else None
+            tail = _PS_HASH_TAIL.match(text, end.end())
+            return out if tail and not _continued(text, tail.end()) else None
         k = _PS_HASH_KEY.match(text, i)
         if not k:
             return None

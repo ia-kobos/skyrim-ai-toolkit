@@ -3580,7 +3580,7 @@ _SP_CLAUSES = [
      'i = self._pairs()[i + 1] - 1; w.add("$(...)")', "test_pwsh_blocks_and_subexpressions_parsed"),
     ("pwsh-io-file", "io = _io_program(m.group(1), m.group(2))", 'io = ""',
      "test_pwsh_io_file_calls_are_synthetic_execs"),
-    ("pwsh-param-prefix", "if key and want.startswith(key):", "if key and want == key:",
+    ("pwsh-param-prefix", "(name.startswith(key) or any(", "(name == key or any(",
      "test_pwsh_named_parameters"),
     ("pwsh-call-operator", "self._cmd(f, i).call = True                    # & call operator", "pass",
      "test_pwsh_separators_and_call"),
@@ -6987,8 +6987,8 @@ _P5F_CLAUSES = [
     ("p5f-expand-assigned-ambiguous", _DL, '    return vals.pop() if len(vals) == 1 and "" not in vals else None',
      "    return vals.pop() if vals else None", _MDEL + "test_expand_assigned[$D/x-$D/x]"),
     ("p5f-move-source-not-expanded", _DL,
-     "                if a is None and src is not UNRESOLVED and _expand_assigned(src, command) != src:",
-     "                if False:", _MDEL + "test_a_move_out_through_an_assigned_variable_still_leaves"),
+     "                x = _expand_certain(src, command, e.dialect) if a is None and src is not UNRESOLVED else None",
+     "                x = None", _MDEL + "test_a_move_out_through_an_assigned_variable_still_leaves"),
     # C-M7: the nonce refusal is observable only as "the stub exited 0 yet the wrapper recorded exit 1". Twin 1: the
     # refusal is kept but with another code (still denied, so only the exact record can see it). Twin 2: the engine
     # run no longer carries a nonce (still refused, since the stub never echoes one; only the run log can see it).
@@ -9455,13 +9455,13 @@ _GMS += [
 ]
 # Review of 54a1dae: the splat reader's bypasses (H1-H3, M1-M4), one twin per clause.
 _GMS += [
-    ('tools/skyguard/assign.py', '            return out if _PS_HASH_TAIL.match(text, end.end()) else None\n', '            return out\n',
+    ('tools/skyguard/assign.py', '            return out if tail and not _continued(text, tail.end()) else None\n', '            return out\n',
      'tests/test_guard_move_splat.py::test_ps_splat_refuses_text_after_the_table_and_hidden_writers', 'gms-splat-table-is-the-whole-value'),
     ('tools/skyguard/assign.py', '    if write_counts(normalize(text)).get(name.lower(), 0) != 1:\n', '    if False:\n',
      'tests/test_guard_move_splat.py::test_ps_splat_refuses_text_after_the_table_and_hidden_writers', 'gms-splat-written-once'),
     ('tools/skyguard/assign.py', '            if w in ("tee", "tee-object") and any(_PS_TEE_VAR.match(r) for r in rest):\n', '            if False:\n',
      'tests/test_guard_move_splat.py::test_ps_splat_refuses_text_after_the_table_and_hidden_writers', 'gms-poison-tee-variable'),
-    ('tools/skyguard/assign.py', '        for m in _PS_KEY_SET.finditer(t):\n', '        for m in []:\n',
+    ('tools/skyguard/assign.py', '        if _variable_key(_CONT.sub("", text)):\n', '        if False:\n',
      'tests/test_guard_move_splat.py::test_ps_splat_refuses_text_after_the_table_and_hidden_writers', 'gms-poison-variable-key'),
     ('tools/skyguard/assign.py', '_PS_PARAM = re.compile(r"(?<![\\w\\-\\u2013\\u2014\\u2015])[\\-\\u2013\\u2014\\u2015]([A-Za-z]{2,32})(?![\\w-])")', '_PS_PARAM = re.compile(r"(?<![\\w-])-([A-Za-z]{2,32})(?![\\w-])")',
      'tests/test_guard_move_splat.py::test_ps_splat_refuses_text_after_the_table_and_hidden_writers', 'gms-poison-unicode-dash-parameter'),
@@ -9486,19 +9486,38 @@ _GMS += [
     ('tools/skyguard/shellparse.py', ', "name": ("psproperty",)}', '}',
      'tests/test_guard_move_splat.py::test_filepath_and_name_aliases_are_read_as_their_parameter', 'gms-name-alias-psproperty'),
     ('tools/skyguard/writes.py', '                hit = protected_in_text(text, roots)\n', '                hit = ""\n',
-     'tests/test_guard_move_splat.py::test_a_curly_quoted_glued_root_is_refused', 'gms-fail-closed-raw-text'),
-    ('tools/skyguard/writes.py', '    for t in (base, _CONCAT.sub("", base)):\n', '    for t in (base,):\n',
+     'tests/test_guard_move_splat_spaces.py::test_a_root_in_a_here_string_value_is_move_root', 'gms-fail-closed-raw-text'),
+    ('tools/skyguard/writes.py', '    joined = _CONCAT.sub("", command)\n', '    joined = command\n',
      'tests/test_guard_move_splat.py::test_a_curly_quoted_glued_root_is_refused', 'gms-fail-closed-joins-concatenation'),
     ('tools/skyguard/writes.py', '_TEXT_WORD = re.compile(r"""\'((?:[^\'\\n]|\'\'){0,4096})\'|"([^"\\n]{0,4096})"|', '_TEXT_WORD = re.compile(r"""\'((?:[^\'\\n]|\'\'){1,4096})\'|"([^"\\n]{1,4096})"|',
-     'tests/test_guard_move_splat_spaces.py::test_a_relative_glued_root_from_its_parent_is_move_root', 'gms-word-scan-empty-quotes'),
+     'tests/test_guard_move_splat_spaces.py::test_an_empty_value_beside_a_relative_root_name_is_move_root', 'gms-word-scan-empty-quotes'),
     ('tools/skyguard/writes.py', '        if splat_src is not None:\n', '        if False:\n',
      'tests/test_guard_move_splat.py::test_review_bypasses_are_refused', 'gms-unread-splat-fails-closed-on-parse-list'),
-    ('tools/skyguard/deletes.py', '                        _written_once(src, command, e.dialect):\n', '                        True:\n',
-     'tests/test_guard_move_splat.py::test_scalar_writers_that_never_spell_the_variable_lift_no_refusal', 'gms-scalar-move-source-written-once'),
-    ('tools/skyguard/deletes.py', '    if assign.poisoned(command, dialect):\n        return False\n', '',
-     'tests/test_guard_move_splat.py::test_scalar_writers_that_never_spell_the_variable_lift_no_refusal', 'gms-scalar-move-source-poison'),
-    ('tools/skyguard/deletes.py', '    return all(counts.get((m.group(1) or m.group(2)).lower(), 0) == 1 for m in _VAR_REF.finditer(word))\n', '    return True\n',
-     'tests/test_guard_move_splat.py::test_scalar_writers_that_never_spell_the_variable_lift_no_refusal', 'gms-scalar-move-source-count'),
+]
+# Review of 3f10839 (B1, B2, R1, narrowing), one twin per clause.
+_GMS += [
+    ('tools/skyguard/deletes.py', '    if assign.poisoned(command, dialect):\n        return None\n', '',
+     'tests/test_guard_move_splat.py::test_scalar_writers_that_never_spell_the_variable_lift_no_refusal', 'gms-scalar-expansion-poison'),
+    ('tools/skyguard/deletes.py', '        if counts is not None and any(counts.get(n.lower(), 0) != 1 for n in names):\n', '        if False:\n',
+     'tests/test_guard_move_splat.py::test_a_rewritten_inner_variable_is_never_read_as_its_first_literal', 'gms-scalar-expansion-every-level'),
+    ('tools/skyguard/deletes.py', '        x = _expand_certain(word, command, e.dialect)\n        x = word if x is None else x\n', '        x = _expand_assigned(word, command)\n',
+     'tests/test_guard_move_splat.py::test_a_rewritten_inner_variable_is_never_read_as_its_first_literal', 'gms-landing-expansion-certain'),
+    ('tools/skyguard/assign.py', '    return text.startswith("|", j) or text.startswith("<#", j)\n', '    return text.startswith("<#", j)\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_refuses_a_continued_table', 'gms-splat-next-line-pipe'),
+    ('tools/skyguard/assign.py', ' or text.startswith("<#", j)\n', '\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_refuses_a_continued_table', 'gms-splat-next-line-block-comment'),
+    ('tools/skyguard/assign.py', '    if any(_variable_word(next(g for g in m.groups() if g)) for m in _MEMBER_KEY.finditer(text)):\n', '    if False:\n',
+     'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-key-set-on-a-variable'),
+    ('tools/skyguard/assign.py', '            if key_at(i + 2):\n', '            if False:\n',
+     'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-first-table-key'),
+    ('tools/skyguard/assign.py', '        elif c in ";\\n" and stack and stack[-1] == "table" and key_at(i + 1):\n', '        elif c in ";\\n" and key_at(i + 1):\n',
+     'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-keys-only-in-a-table'),
+    ('tools/skyguard/assign.py', '            while i < n and not (text[i] in _SQ and not text.startswith("\'\'", i)):\n', '            while False:\n',
+     'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-key-scan-skips-strings'),
+    ('tools/skyguard/writes.py', '                for w in (w for variant in text_variants(text) for w in splat_words(variant)):\n', '                for w in splat_words(text):\n',
+     'tests/test_guard_move_splat.py::test_a_glued_or_escaped_relative_value_from_inside_is_move_root', 'gms-word-scan-reads-variants'),
+    ('tools/skyguard/writes.py', '    return list(dict.fromkeys((command, joined, _ESCAPED.sub("", joined))))\n', '    return list(dict.fromkeys((command, joined)))\n',
+     'tests/test_guard_move_splat.py::test_a_glued_or_escaped_relative_value_from_inside_is_move_root', 'gms-fail-closed-decodes-escapes'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _GMS]
 _BS2 = [
@@ -10286,8 +10305,8 @@ MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in [
      '    if dialect == "bash" and re.search(r"[a-z0-9]", base) and ("*" in base or _glob_word(base)):', _PS2,
      "concatenated-name-candidates-bash-only"),
     (_SP, ' or "%" in b or "!" in b):', ' or "%" in b):', _PS2, "cmd-delayed-word-is-a-name"),
-    (_SP, "    except ParseError:\n        pass\n    try:\n        _records_to_execs(sc)",
-     "    except ParseError:\n        return\n    try:\n        _records_to_execs(sc)",
+    (_SP, "    except ParseError:\n        pass\n    try:\n        _records_in(sc)",
+     "    except ParseError:\n        return\n    try:\n        _records_in(sc)",
      _PS1 + "test_a_speculative_eval_reading_keeps_what_it_completed", "speculative-reading-drops-completed"),
 ]]
 
@@ -11570,7 +11589,7 @@ MUTATIONS += [pytest.param(f, find, rep, test, id="review-guards-" + ident) for 
     (_SP7, '    return sc.final_cd', '    return cd', _EVAL7, 'nested-final-location'),
     (_SP7, 'base = next((frame_cd[p] for p in parents if p in frame_cd), before)', 'base = before', _EVAL7, 'substitution-location'),
     (_SP7, 'while pending is not None and pending[0] <= position:', 'while pending is not None:', _EVAL7, 'substitution-order'),
-    (_SP7, '        _records_to_execs(sc)       # completed commands/substitutions remain evidence before a later syntax error',
+    (_SP7, '        _records_in(sc)             # completed commands/substitutions remain evidence before a later syntax error',
      '        pass', _RG7 + 'test_inline_substitution_before_a_syntax_error_keeps_its_delete_evidence', 'partial-parse-evidence'),
     (_SP7, 'position = cmd.record_index if cmd.record_index is not None else len(self.recs)',
      'position = len(self.recs)',

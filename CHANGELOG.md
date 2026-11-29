@@ -14,6 +14,8 @@
   `-c` string or an encoded command, or combined with `$PSDefaultParameterValues` no longer lets a move or
   rename of a protected folder through, including when the install path holds spaces. Out-File and Tee-Object
   `-Path`, and Set-ItemProperty `-PSProperty`, are read as the parameters they stand for.
+  This also holds when the folder sits two or three variables deep, when the table goes on in a pipeline on the
+  next line, and when its name is glued from pieces or written with backtick escapes.
 
 - House Carl validates the final staged plugin with its full reader before publishing (#28).
   To author a Weather variant, forward an existing Weather record and edit it.

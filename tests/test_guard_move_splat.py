@@ -409,3 +409,103 @@ def test_a_relative_glued_root_from_its_parent_is_move_root(make):
     value = make.format(n=name)
     v, ids = judge("$p=@{LiteralPath=%s; Destination='C:/x'}; Move-Item @p" % value, parent)
     assert v.decision == "deny" and ids[0] in ("S-MOVE-ROOT", "S-SAVE-STORE"), (v, ids)
+
+
+# ---- Review of 3f10839 ------------------------------------------------------------------------------------------------
+_HIDDEN_WRITERS = ("set {n} '{v}'", "sv {n} '{v}'", "Write-Output '{v}' | tee -Var {n}")
+
+
+def _nested(writer):
+    w = lambda n, v: writer.format(n=n, v=v)  # noqa: E731
+    return [
+        # B1: two and three levels; the INNER variable is rewritten without spelling `$q =`.
+        "$q='C:/scratch'; %s; $d=\"$q/Data\"; Move-Item -LiteralPath $d -Destination 'C:/x'" % w("q", ROOT),
+        "$r='C:/scratch'; %s; $q=\"$r\"; $d=\"$q/Data\"; Move-Item -LiteralPath $d -Destination 'C:/x'" % w("r", ROOT),
+        "$r='C:/scratch'; %s; $q=\"$r/Data\"; $d=\"$q\"; Move-Item -LiteralPath $d -Destination 'C:/x'" % w("r", ROOT),
+        # B1, destination half: a destination guessed inside the install while it is really elsewhere.
+        "$q='%s/Data/sub'; %s; Move-Item -LiteralPath '%s/Data/x.txt' -Destination $q" % (ROOT, w("q", "C:/elsewhere"),
+                                                                                          ROOT),
+    ]
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [c for wr in _HIDDEN_WRITERS for c in _nested(wr)])
+def test_a_rewritten_inner_variable_is_never_read_as_its_first_literal(command, cwd):
+    v, ids = judge(command, cwd)
+    assert v.decision == "deny" and ids and ids[0].startswith(("S-MOVE-ROOT", "S-DEL-")), (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [
+    "$q='C:/scratch'; $d=\"$q/x\"; Move-Item -LiteralPath $d -Destination 'C:/y'",
+    "$q='%s'; $d=\"$q/Data/x.txt\"; Move-Item -LiteralPath $d -Destination '%s/Data/y.txt'" % (ROOT, ROOT),
+])
+def test_a_certain_nested_variable_is_still_read(command, cwd):
+    """The text guess still serves certain variables: a scratch move and a move inside Data stay allowed."""
+    v, ids = judge(command, cwd)
+    assert v.decision == "allow", (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [
+    # B2: PowerShell 7 continues the pipeline when the next code line starts with `|`.
+    "$p=@{Destination='C:/x'}\n| %% { $_.LiteralPath='%s'; $_ }\nMove-Item @p" % DATA,
+    "$p=@{Destination='C:/x'}\n\n   # note\n  | %% { $_.LiteralPath='%s'; $_ }\nMove-Item @p" % DATA,
+    "$p=@{Destination='C:/x'}\r\n| %% { $_.LiteralPath='%s'; $_ }\r\nMove-Item @p" % DATA,
+    "$p=@{Destination='C:/x'} `\n| %% { $_.LiteralPath='%s'; $_ }\nMove-Item @p" % DATA,
+    "$p=@{Destination='C:/x'}\n<# c #> | %% { $_.LiteralPath='%s'; $_ }\nMove-Item @p" % DATA,
+])
+def test_a_table_continued_on_a_later_line_is_not_read(command, cwd):
+    v, ids = judge(command, cwd)
+    assert v.decision == "deny" and ids and ids[0] == "S-MOVE-ROOT", (v, ids)
+
+
+@pytest.mark.parametrize("command", [
+    # R1: a relative value glued or escaped, run from inside the install (from elsewhere it names another folder).
+    "$p=@{LiteralPath=('Da'+'ta'); Destination='C:/x'}; Move-Item @p",
+    "$p=@{LiteralPath=\"`Data\"; Destination='C:/x'}; Move-Item @p",
+    "$p=@{LiteralPath=(\"`Da\"+'ta'); NewName='zz-old'}; Rename-Item @p",
+])
+def test_a_glued_or_escaped_relative_value_from_inside_is_move_root(command):
+    v, ids = judge(command, ROOT)
+    assert v.decision == "deny" and ids and ids[0] == "S-MOVE-ROOT", (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_an_escaped_absolute_value_is_move_root(cwd):
+    v, ids = judge("$p=@{LiteralPath=\"`%s\"; Destination='C:/x'}; Move-Item @p" % DATA, cwd)
+    assert v.decision == "deny" and ids and ids[0] == "S-MOVE-ROOT", (v, ids)
+
+
+def test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable():
+    from skyguard import assign
+    for text in ('Write-Host "Error = $e"', "docker -e VAR=1", "curl -d in=1", "$h=@{Path='a=b; ov=c'}",
+                 "Write-Output a; in = 1", "Write-Output a\nov = 1",
+                 "$x=@{a=1}  # ov=1", "Write-Output 'ov = 1'", "$s = \"Out = 1\""):
+        assert assign.poisoned(text, "powershell") == "", text
+    for text in ("$h=@{OutVariable='p'}", "$h=@{'ov'='p'}", "$h=@{Path='a'; ev='p'}", "$h=@{Path='a'\n pv='p'}",
+                 "$h = @{ x = @{ y = 1 }; OutVar = 'p' }", "$h.OutVariable = 'p'", "$h['pv']='p'",
+                 "$h.Add('ov','p')", "$h.add(\"ErrorVariable\", 'p')"):
+        assert assign.poisoned(text, "powershell") == "variable-key", text
+
+
+def test_ps_splat_refuses_a_continued_table():
+    from skyguard import assign
+    for text in ("$p=@{Path='a'}\n| % { $_ }\nMove-Item @p", "$p=@{Path='a'}\n  # c\n\n | % {}",
+                 "$p=@{Path='a'} `\n| % {}", "$p=@{Path='a'}\n<# c #>| % {}"):
+        assert assign.ps_splat(text, "p") is None, repr(text)
+    assert assign.ps_splat("$p=@{Path='a'}\n# c\nMove-Item @p", "p") == {"path": "a"}
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_a_root_in_a_here_string_value_is_move_root(cwd):
+    """H3: a here-string's lines are no quoted words; the raw-text scan still finds the folder (with spaces too)."""
+    v, ids = judge("$p=@{LiteralPath=@'\n%s\n'@; Destination='C:/x'}; Move-Item @p" % DATA, cwd)
+    assert v.decision == "deny" and ids and ids[0] == "S-MOVE-ROOT", (v, ids)
+
+
+def test_an_empty_value_beside_a_relative_root_name_is_move_root():
+    """H3: an empty `''` in an unreadable table must not throw the word scan out of step for the name after it."""
+    parent, name = ROOT.rsplit("/", 1)
+    v, ids = judge("$p=@{Frob=''; LiteralPath='%s'; Destination='C:/x'}; Move-Item @p" % name, parent)
+    assert v.decision == "deny" and ids and ids[0] in ("S-MOVE-ROOT", "S-SAVE-STORE"), (v, ids)
