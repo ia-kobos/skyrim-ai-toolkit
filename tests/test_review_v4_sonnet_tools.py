@@ -388,3 +388,58 @@ def test_missing_dotnet_is_named(tmp_path, monkeypatch):
     args = SimpleNamespace(root=str(tmp_path), mo2_instance="x", plugins_txt=None, config_dir=None)
     with pytest.raises(Refusal, match="Could not run dotnet"):
         hc_setup.setup(args)
+
+
+class _Killed(BaseException):
+    pass
+
+
+def _interrupted_prune(cfg):
+    """The recycler takes every archive, then the process dies before any tombstone is written."""
+    doc = b.prune_plan(cfg)
+
+    def took_then_died(paths):
+        for p in paths:
+            Path(p).unlink()
+        raise _Killed()
+    with pytest.raises(_Killed):
+        b.prune(doc, cfg, b.digest(doc), recycler=took_then_died)
+    return doc
+
+
+def test_an_interrupted_prune_leaves_the_vault_prunable_and_the_next_prune_finalizes_it(setup):  # noqa: F811
+    cfg, rows = _two_objects(setup)
+    doc = _interrupted_prune(cfg)
+    dest = Path(cfg["backup_archive"]["destination"])
+    assert not _tombs(cfg) and list((dest / "retired").glob("*.pending"))
+    states = {r["id"]: r["state"] for r in b.review(cfg, budget=float("inf"))}
+    assert all(states[i] == "retired" for o in doc["objects"] for i in o["record_ids"]), states
+    again = b.prune_plan(cfg)                           # never "vault verification incomplete"
+    b.prune(again, cfg, b.digest(again), recycler=lambda paths: {p: None for p in paths})
+    assert _tombs(cfg) == {i for o in doc["objects"] for i in o["record_ids"]}
+    assert not list((dest / "retired").glob("*.pending"))
+
+
+def test_an_unreachable_vault_never_turns_a_pending_record_into_a_retirement(setup):  # noqa: F811
+    """A share that is not mounted also says "file not found" for the archive: that is "cannot tell", never "gone"."""
+    cfg, rows = _two_objects(setup)
+    _interrupted_prune(cfg)
+    dest = Path(cfg["backup_archive"]["destination"])
+    (dest / "objects").rename(dest / "objects-unmounted")
+    rows = b.review(cfg, budget=float("inf"))
+    assert any(r["state"] == "failed" and "vault not reachable" in r["reason"] for r in rows), rows
+    with pytest.raises(b.Refused, match="verification incomplete"):
+        b.prune_plan(cfg)
+    assert not _tombs(cfg)
+
+
+def test_a_finished_prune_leaves_no_pending_records(setup):  # noqa: F811
+    cfg, rows = _two_objects(setup)
+    doc = b.prune_plan(cfg)
+
+    def took(paths):
+        for p in paths:
+            Path(p).unlink()
+        return {p: None for p in paths}
+    b.prune(doc, cfg, b.digest(doc), recycler=took)
+    assert not list((Path(cfg["backup_archive"]["destination"]) / "retired").glob("*.pending"))

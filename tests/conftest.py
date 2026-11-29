@@ -97,6 +97,7 @@ def pytest_configure(config):
     CI sets it. Without it a plain pytest would skip the barrier-dependent modules and
     still go green, which is a gate that cannot fail.
     """
+    config.addinivalue_line("markers", "real_reads_probe: run the cold-backup read probe for real (no stub)")
     if os.environ.get("TOOLKIT_REQUIRE_HARNESS") == "1" and not harness_active():
         raise pytest.UsageError(
             "TOOLKIT_REQUIRE_HARNESS=1 but the package-manager barriers are not active; "
@@ -474,3 +475,21 @@ def global_mo2(tmp_path: Path):
     write_mo2_ini(localapp / "ModOrganizer" / "MyInstance" / "ModOrganizer.ini",
                   root, "Default", base, byte_array=False)
     return game, localapp, mods
+
+
+@pytest.fixture(autouse=True)
+def _backup_sources_record_reads(request, monkeypatch):
+    """The cold-backup planner keeps every source on a drive that records no reads (4.3.1). CI runners may have
+    last-access updates off, which would keep every fixture backup and test nothing; a test that checks the probe
+    itself or the refusal is marked `real_reads_probe`."""
+    if request.node.get_closest_marker("real_reads_probe"):
+        return
+    import types
+    for name, module in list(sys.modules.items()):
+        if not (name.startswith("test_") or name in ("housekeep", "housekeep_daily")):
+            continue
+        for value in list(vars(module).values()):
+            if isinstance(value, types.ModuleType) and hasattr(value, "source_reads_recorded") \
+                    and hasattr(value, "inventory"):
+                monkeypatch.setattr(value, "source_reads_recorded", lambda folder: True)
+

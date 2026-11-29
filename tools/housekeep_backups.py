@@ -261,6 +261,18 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
     return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read)
 
 
+NO_READ_RECORD = ('this drive does not record reads, so a backup still in use cannot be told apart; nothing here is '
+                  'archived (fsutil behavior query disablelastaccess shows the setting)')
+
+
+_READS_RECORDED = {}
+
+
+def source_reads_recorded(folder):
+    """Does this source's drive record reads? The archive helper's probe, cached per volume."""
+    return _reads_helper().reads_recorded(folder, _READS_RECORDED)
+
+
 def plan(cfg, protect=lambda p: '', now=None):
     c = settings(cfg)
     now = time.time() if now is None else now
@@ -270,6 +282,9 @@ def plan(cfg, protect=lambda p: '', now=None):
             root = Path(source['path'])
             if not root.is_dir():
                 kept.append(dict(path=str(root), reason='source unavailable'))
+                continue
+            if not source_reads_recorded(root):
+                kept.append(dict(path=str(root), reason=NO_READ_RECORD))
                 continue
             candidates = []
             unselected[str(root)] = 0
@@ -299,7 +314,7 @@ def plan(cfg, protect=lambda p: '', now=None):
                 else:
                     actions.append(dict(path=str(p), source=str(root), purpose=source['reason'],
                         files=snap['files'], bytes=sum(f['bytes'] for f in snap['files']),
-                        object_id=digest(snap['files']), newest=newest))
+                        object_id=digest(snap['files']), newest=newest, last_read=snap['last_read']))
     return dict(v=1, kind='cold-backup-archive', created=now, config_sha256=digest(c),
                 destination=c['destination'], actions=actions, kept=kept, local_reserves=reserves,
                 unselected_entries=unselected)
@@ -354,6 +369,10 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
         current = inventory(p, protect)
         if current['files'] != a['files'] or current['newest'] != a['newest'] or digest(a['files']) != a['object_id'] or sum(f['bytes'] for f in current['files']) != a['bytes']:
             raise Refused('backup changed since plan')
+        if 'last_read' not in a:
+            raise Refused('plan predates the read check; plan again')
+        if current['last_read'] > a['last_read']:
+            raise Refused('backup read since the plan (someone may be using it); original retained')
         return p
     # Refuse any already-stale member before the first archive or retirement.
     for a in doc['actions']:
@@ -439,6 +458,18 @@ def review(cfg, budget=None):
                     raise Refused('retirement receipt mismatch')
                 rows.append(dict(id=record['id'], state='retired', reason='explicitly approved obsolete backup'))
                 continue
+            pending = _pending_path(dest, record['id'])
+            if pending.exists():
+                plain_path(pending)
+                marker = json.loads(pending.read_text(encoding='utf-8'))
+                if marker.get('archive_sha256') != record['archive_sha256']:
+                    raise Refused('pending retirement record mismatch')
+                if _provably_gone(target):
+                    rows.append(dict(id=record['id'], state='retired', pending=True,
+                                     reason='an interrupted prune recycled it; the next prune writes its tombstone'))
+                    continue
+                if not os.path.lexists(target):
+                    raise Refused('vault not reachable: cannot tell whether an interrupted prune recycled this archive')
             plain_path(target)
             if file_hash(target, deadline) != record['archive_sha256']:
                 raise Refused('archive checksum changed')
@@ -483,15 +514,29 @@ def prune(doc, cfg, approved_sha256, recycler=None):
     if digest(doc) != approved_sha256 or doc != prune_plan(cfg):
         raise Refused('exact deletion plan/config/evidence approval mismatch')
     dest = Path(settings(cfg)['destination'])
+    for row in review(cfg, budget=float('inf')):
+        if row.get('pending'):
+            marker = _pending_path(dest, row['id'])
+            tomb = dest / 'retired' / (row['id'] + '.json')
+            if not tomb.exists():
+                write_json(tomb, dict(json.loads(marker.read_text(encoding='utf-8')), retired_at=time.time(),
+                                      finalized_after_interruption=True))
+            marker.unlink()
     removed = []
     for row in doc['objects']:
         p = plain_path(row['path'])
         if p.parent != dest / 'objects' or file_hash(p) != row['sha256']:
             raise Refused('archive changed before removal')
         removed.append(str(p))
+    if removed and recycler is None:
+        raise Refused('tier 2 backup payload requires a Recycle Bin route; no permanent fallback')
+    # Before any archive goes: a record of what this prune retires. A prune killed between the recycle and the
+    # tombstones leaves these; review() then counts an archive that is provably gone as retired, so the vault stays
+    # prunable, and the next prune writes the tombstones.
+    for row in doc['records']:
+        _write_replacing(_pending_path(dest, row['id']), dict(row, pending_at=time.time(),
+                                                              approved_plan_sha256=approved_sha256))
     if removed:
-        if recycler is None:
-            raise Refused('tier 2 backup payload requires a Recycle Bin route; no permanent fallback')
         results = recycler(removed)
         failures = {p:results.get(p, 'no recycler result') for p in removed
                     if results.get(p, 'no recycler result') is not None}
@@ -513,10 +558,45 @@ def prune(doc, cfg, approved_sha256, recycler=None):
         tomb = dest / 'retired' / (row['id'] + '.json')
         if not tomb.exists():
             write_json(tomb, dict(row, retired_at=time.time(), approved_plan_sha256=approved_sha256))
+    for row in doc['records']:            # this run's own markers: finalized above, or their archive is still there
+        try:
+            _pending_path(dest, row['id']).unlink()
+        except FileNotFoundError:
+            pass
     if failures:
         raise Refused('backup recycling incomplete: {} recycled, {} failed/left in place: {}'.format(
             len(removed)-len(failures), len(failures), failures))
     return removed
+
+
+def _pending_path(dest, record_id):
+    return Path(dest) / 'retired' / (record_id + '.pending')
+
+
+def _write_replacing(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + '.part')
+    part.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    os.replace(part, path)
+
+
+def _provably_gone(target):
+    """The archive is gone AND its folder is reachable. A vault on a share that is not mounted, or a missing parent,
+    also raises FileNotFoundError for the archive: that is "cannot tell", never "gone"."""
+    try:
+        os.lstat(target.parent)
+        with os.scandir(target.parent):
+            pass
+    except OSError:
+        return False
+    try:
+        os.lstat(target)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _present(path):

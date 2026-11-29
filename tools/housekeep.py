@@ -1308,7 +1308,10 @@ def recycle(paths) -> dict:
     if eligible:
         from modding_harness.windows_recycle import recycle as recycle_items
 
-        refused.update(recycle_items(eligible))
+        for p, why in recycle_items(eligible).items():
+            # The shared helpers test each result for truth: an empty or odd failure must never read as success.
+            refused[p] = why if why is None or (isinstance(why, str) and why) else \
+                "the recycler reported a failure without a message ({!r})".format(why)
     return refused
 
 

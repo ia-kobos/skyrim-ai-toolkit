@@ -304,3 +304,42 @@ def test_a_save_copy_with_another_suffix_is_kept_like_the_archive_helper_keeps_i
 @pytest.mark.parametrize('name', ['notes.essay.txt', 'skse.log', 'savegame.txt'])
 def test_ordinary_names_are_not_saves(name):
     assert not b._is_save_path('c:/x/out/' + name)
+
+
+@pytest.mark.real_reads_probe
+def test_a_source_on_a_drive_that_records_no_reads_is_kept_and_says_why(setup, monkeypatch):
+    """Release review 4.3.1: with no read record the "recently read" veto passed everything; now nothing is archived."""
+    source, cfg, _ = setup
+    monkeypatch.setattr(b, 'source_reads_recorded', lambda folder: False)
+    doc = b.plan(cfg)
+    assert not doc['actions']
+    assert any(k['path'] == str(source) and 'does not record reads' in k['reason'] and 'disablelastaccess' in k['reason']
+               for k in doc['kept']), doc['kept']
+
+
+@pytest.mark.real_reads_probe
+def test_the_real_read_probe_answers_for_a_source(setup):
+    source, _cfg, _ = setup
+    assert isinstance(b.source_reads_recorded(source), bool)
+
+
+def test_a_backup_read_after_the_plan_is_not_archived(setup):
+    """Compared with the read time the plan recorded, never the clock: someone opened it, so it may be in use."""
+    source, cfg, recycler = setup
+    doc = b.plan(cfg)
+    assert doc['actions'] and all('last_read' in a for a in doc['actions'])
+    target = Path(doc['actions'][0]['path']) / 'script.py'
+    s = target.stat()
+    os.utime(target, ns=(s.st_mtime_ns + 10**9 * 3600 * 24 * 30, s.st_mtime_ns))     # read later; contents unchanged
+    with pytest.raises(b.Refused, match='read since the plan'):
+        b.apply(doc, cfg, recycler, b.digest(doc))
+    assert target.exists()
+
+
+def test_a_plan_without_read_times_is_refused(setup):
+    source, cfg, recycler = setup
+    doc = b.plan(cfg)
+    for a in doc['actions']:
+        del a['last_read']
+    with pytest.raises(b.Refused, match='predates the read check'):
+        b.apply(doc, cfg, recycler, b.digest(doc))

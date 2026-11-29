@@ -33,6 +33,13 @@
   alone; protected globs that are not hidden behind "backup folder"; a refused apply that reports what it already
   finished; and a prune that keeps the restore receipts of every archive still on disk or not readable, and retires
   the ones the Bin took even when the recycle call reported an error.
+- Backup archiving fixes (shared with X4):
+  - A prune that is interrupted after the Recycle Bin took its archives no longer leaves the vault refusing every
+    later prune. The next prune finishes the job, but never while the vault folder cannot be reached.
+  - A backup someone read after the plan was made is not archived.
+  - On a drive that records no reads, no backup is archived, with the reason shown
+    (`fsutil behavior query disablelastaccess` shows the setting).
+  - A recycle failure that comes back without a message is reported as a failure, never as success.
 - Housekeeping (the archive helper shared with the X4 toolkit): a stray X4 save is recognised by its name too, never
   archived; small top-level `.json`, `.jsonl` and `.log` evidence stays local beside `ARCHIVED.md` (still in the
   zip); housekeeping's content hash no longer records a read of the file it hashes, so that look never holds a

@@ -1250,3 +1250,16 @@ def test_the_tool_never_deletes_permanently():
         assert call not in src, call
     assert "SHFileOperationW" not in src
     assert "from modding_harness.windows_recycle import recycle" in src
+
+
+def test_an_empty_or_odd_recycler_failure_never_reads_as_success(monkeypatch):
+    """The shared helpers test each recycle result for truth: "" or 0 from the recycler must become a named failure."""
+    monkeypatch.syspath_prepend(str(Path(hk.__file__).resolve().parent))
+    import modding_harness.windows_recycle as wr
+    monkeypatch.setattr(hk, "under_test_harness", lambda: False)
+    monkeypatch.setattr(hk, "has_recycle_bin", lambda: True)
+    monkeypatch.setattr(hk, "bin_refusal", lambda p: "")
+    monkeypatch.setattr(wr, "recycle", lambda paths: {"a": "", "b": None, "c": 0, "d": "too big"})
+    out = hk.recycle(["a", "b", "c", "d"])
+    assert out["b"] is None and out["d"] == "too big"
+    assert "without a message" in out["a"] and "without a message" in out["c"]
