@@ -2,9 +2,11 @@
 """Rebuild and compare the managed House Carl reader shipped in the toolkit."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -88,6 +90,14 @@ def build(archive, write, verify_runtime):
                        cwd=work, timeout=120, check=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         output = (work / "bin/Release/net10.0" / ARTIFACT).read_bytes()
+        recorded = re.search(r'^READER_SHA256 = "([0-9a-f]{64})"', (ROOT / "tools/housecarl_integration/runtime.py")
+                             .read_text(encoding="utf-8"), re.M)
+        built = hashlib.sha256(output).hexdigest()
+        if not write and (recorded is None or recorded.group(1) != built):
+            raise SystemExit("The reproducible build ({}) is not the hash runtime.py records ({}); the toolkit would "
+                             "refuse to run it.".format(built, recorded.group(1) if recorded else "none"))
+        if write:
+            print("Record this in tools/housecarl_integration/runtime.py READER_SHA256: " + built)
         shipped = SOURCE / ARTIFACT
         if write:
             shipped.write_bytes(output)

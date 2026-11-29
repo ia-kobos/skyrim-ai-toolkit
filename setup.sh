@@ -163,9 +163,18 @@ if [ ! -f "$GAME_DIR/SkyrimVR.exe" ] && [ ! -f "$GAME_DIR/SkyrimSE.exe" ]; then
     echo "WARNING: No SkyrimVR.exe or SkyrimSE.exe found here."
     echo "This script should be run from your Skyrim installation folder."
     echo ""
-    echo "Are you sure this is the right directory?"
-    read -p "Continue anyway? (y/n) " CONTINUE
-    [ "$CONTINUE" != "y" ] && [ "$CONTINUE" != "Y" ] && exit 1
+    if [ -n "$GUARDED_UPDATE_PYTHON" ]; then
+        # A guarded update re-runs setup on an install the user already set up here, with no terminal to answer.
+        # Stopping would fail the update and its rollback alike and mark the install broken.
+        echo "Continuing: this is a toolkit update of an install already set up in this folder."
+    elif [ -t 0 ]; then
+        echo "Are you sure this is the right directory?"
+        read -p "Continue anyway? (y/n) " CONTINUE
+        [ "$CONTINUE" != "y" ] && [ "$CONTINUE" != "Y" ] && exit 1
+    else
+        echo "No terminal to ask on, so setup stops here. Run it from your Skyrim folder." >&2
+        exit 1
+    fi
 fi
 
 # --- Verify toolkit files are present ---

@@ -148,6 +148,12 @@ CORE_REQUIRED = (
     "tools/housecarl_integration/order.py",
     "tools/housecarl_integration/runtime.py",
     "tools/housecarl_integration/setup.py",
+    # the reader that reopens every candidate before publication (issue #28): without it every House Carl write refuses
+    "tools/housecarl_integration/validator/HouseCarlReopen.dll",
+    "tools/housecarl_integration/validator/Program.cs",
+    "tools/housecarl_integration/validator/Reopen.csproj",
+    "tools/housecarl_integration/validator/COPYING",
+    "tools/housecarl_integration/validator/NOTICE.md",
     "docs/housecarl.md",
 )
 # Absent: dev-only trees, the user's own files, and runtime state. A path, or a file NAME anywhere.

@@ -26,6 +26,15 @@ def test_every_shipped_guard_file_is_guard_code_to_the_update():
     assert names and [n for n in names if not _is_guard_path(n, policy)] == []
 
 
+@pytest.mark.parametrize("name", ["tools/save_vault.py", "tools/housekeep.py", "tools/housekeep_archive.py",
+                                  "tools/housekeep_daily.py", "tools/housekeep_backups.py"])
+def test_code_the_hooks_start_by_themselves_is_guard_code(name):
+    """User, 2026-11-29: the save vault and housekeeping run from the hooks, so a change to them needs the separate
+    guard go like the guards themselves."""
+    from modding_harness.update_review import _is_guard_path
+    assert (REPO / name).is_file() and _is_guard_path(name, update_check.update_policy(REPO))
+
+
 def test_every_policy_file_exists_and_names_what_runs():
     policy = update_check.update_policy(REPO)
     for name in policy.policy_files:

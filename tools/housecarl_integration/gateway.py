@@ -653,6 +653,8 @@ class Gateway:
         candidate_digest = sha(candidate)
         verified = independent_check(config, candidate, snap, baseline, allowed)
         reopen = reopen_candidate(config, candidate, work)
+        if sha(candidate) != candidate_digest:      # both checks judged exactly the bytes that will be published
+            raise Refusal("The candidate changed while it was being validated; nothing published.")
         if capture(config).fingerprint != snap.fingerprint:
             raise Refusal("Authoritative inputs changed during preparation; nothing published.")
         target = original if original else Path(config["state_dir"]) / "patches" / ident / candidate.name

@@ -130,7 +130,7 @@ Ranked by what an agent can do through the route, the uncovered routes to close 
 A process started with Windows `DETACHED_PROCESS` (0x00000008) has no console, so every console program it starts
 gets a new visible window (MEASURED 2026-11-24: a headless-VR helper launched detached opened a console window
 every second for a whole run). The rule refuses code that launches that way; a deliberate visible console
-(`CREATE_NEW_CONSOLE`, `Start-Process`, a terminal) is not refused. Since 4.4 the detector is the shared core's
+(`CREATE_NEW_CONSOLE`, `Start-Process`, a terminal) is not refused. Since 4.3.1 the detector is the shared core's
 (`tools/modding_harness/detached.py`, vendored; its docstring lists the known limits), and `tools/skyguard/detached.py`
 is the toolkit's wiring (`finding()`), passing the core's exemption list plus the toolkit's own files. The statement
 detector is the reviewed packet `WingedGuardian/skyrimvr-save-guard-ci` @ 23918cc. Two readers were added in 4.3 and

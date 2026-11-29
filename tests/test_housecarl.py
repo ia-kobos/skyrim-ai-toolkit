@@ -379,12 +379,31 @@ def test_transaction_failures_never_publish(install, monkeypatch, stage):
         monkeypatch.setattr(gateway, "backup", fail)
     if stage == "publication":
         monkeypatch.setattr(gateway, "publish", fail)
-    with pytest.raises(Refusal):
+    with pytest.raises(Refusal) as refused:
         asyncio.run(gateway.Gateway(install).call("housecarl_apply", {
             "in_place": "Sword.esp", "ops": [{"formid": "000800:Sword.esp", "field_path": "Name", "value": "new"}]}))
     assert target.read_bytes() == original
+    if stage == "changed_candidate":
+        # refused by the re-hash after validation, before publish's own hash check is reached
+        assert "changed while it was being validated" in str(refused.value), refused.value
     if stage in ("backup", "baseline"):
         assert calls == []
+
+
+def test_a_reader_that_is_not_the_released_one_is_never_run(tmp_path, monkeypatch):
+    """runtime.READER_SHA256 is the reproducible build's hash; any other DLL in its place is refused before launch."""
+    from housecarl_integration import runtime
+    helper = runtime.Path(runtime.__file__).with_name("validator") / "HouseCarlReopen.dll"
+    assert runtime.sha(helper) == runtime.READER_SHA256        # the shipped DLL is the recorded one
+    launched = []
+    monkeypatch.setattr(runtime, "sha", lambda path: "0" * 64 if Path(path) == helper else runtime.READER_SHA256)
+    monkeypatch.setattr(runtime.subprocess, "run", lambda *a, **k: launched.append(a))
+    monkeypatch.setattr(runtime, "verify_installation", lambda config: 1)
+    server = tmp_path / "server" / "housecarl-mcp.exe"
+    with pytest.raises(Refusal, match="not the released one"):
+        runtime.reopen_candidate({"server": str(server), "server_hashes": {"housecarl-mcp.runtimeconfig.json": "x"}},
+                                 tmp_path / "c.esp", tmp_path)
+    assert launched == []
 
 
 @pytest.mark.parametrize("record_type", ["Weather", " wthr "])

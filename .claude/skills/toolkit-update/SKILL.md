@@ -28,7 +28,10 @@ whether to update now. `status: unreachable` means GitHub could not be reached: 
 If `error` is set with `status: off`, that file exists but cannot be read (checking stays off until it is fixed):
 tell the user, and that `{"v": 1, "check": false}` (or deleting the file) is the valid form.
 
-## 2. Stage the review (changes nothing installed)
+## 2. Stage the review (replaces no installed file)
+
+It writes only this install's render settings (`.modding-agent-harness/update-render-config.json`) and the download
+folder; no toolkit file changes.
 
 ```bash
 python tools/agent-harness.py update-stage --installed-root .

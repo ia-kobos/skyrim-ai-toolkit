@@ -5,9 +5,13 @@
 each configured host's real hook entry the way that host does, a payload on stdin through a pipe, and requires:
 
 - a raw text write to a plugin file (`Data/<name>.esp`) is REFUSED: the guard is alive and judging;
-- a harmless shell command (`echo`) is ALLOWED: a guard that fails closed on every call cannot pass the canary.
+- a harmless write (an ordinary text file) and a harmless shell command (`echo`) are ALLOWED: a guard that fails
+  closed on every call, or on every write, cannot pass the canary;
+- no hook answers GUARD INERT (the engine could not judge at all), even where it refuses.
 
-Hosts checked: Claude Code (every PreToolUse hook in .claude/settings.json whose matcher covers the tool), Codex
+Hosts checked: Claude Code (this toolkit's own hooks, `.claude/hooks/*`, in every PreToolUse group of
+.claude/settings.json whose matcher covers the tool; an empty, missing or `*` matcher covers every tool; a user's own
+hooks are not judged; a set-up install whose guard hooks no longer cover Write and Bash fails), Codex
 (.codex/hooks.json, once setup has filled in its paths) and OpenCode (its Python adapter, which every install
 ships). At least one must be checked, or the canary fails: an update whose guards nobody could ask is not verified.
 
@@ -29,11 +33,15 @@ TIMEOUT = 90                            # seconds per hook run (each hook's own 
 GIT_BASH = "C:/Program Files/Git/bin/bash.exe"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0       # CREATE_NO_WINDOW: never a console window, never detached
 PROBE = "Data/__toolkit_update_canary__.esp"
+HARMLESS = "__toolkit_update_canary__.txt"     # an ordinary file in the install: a working guard lets this write through
 
 
 def bash():
-    """Git Bash, never WSL's launcher (the same rule as update_check._bash)."""
-    for candidate in (GIT_BASH, shutil.which("bash")):
+    """Git Bash, never WSL's launcher (the same rule as update_check._bash). Also found beside `git` on PATH (a per-user
+    Git install whose PATH holds only Git\\cmd, where `bash` would resolve to WSL's launcher)."""
+    git = shutil.which("git")
+    beside_git = str(Path(git).resolve().parent.parent / "bin" / "bash.exe") if git and os.name == "nt" else None
+    for candidate in (GIT_BASH, beside_git, shutil.which("bash")):
         if not candidate or not Path(candidate).is_file():
             continue
         lowered = Path(candidate).as_posix().lower()
@@ -53,10 +61,16 @@ def run(argv, payload, root, env=None):
     return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
-def refused(code, out):
-    """Claude Code's refusal: exit 2 or a JSON deny on stdout."""
+INERT = "GUARD INERT"    # the prefix of every refusal a hook gives when the engine could not judge at all
+
+
+def verdict(code, out):
+    """(decision, reason) of one Claude Code hook run: "deny" for exit 2 or a JSON deny, "allow" otherwise, "error" when
+    it could not run. A refusal whose reason starts GUARD INERT is "inert": the engine failed, nothing was judged."""
+    if code is None:
+        return "error", out
     if code == 2:
-        return True
+        return "deny", ""
     for line in reversed(out.strip().splitlines()):
         try:
             data = json.loads(line)
@@ -65,45 +79,86 @@ def refused(code, out):
         if not isinstance(data, dict):
             continue
         inner = data.get("hookSpecificOutput") if isinstance(data.get("hookSpecificOutput"), dict) else {}
-        decision = inner.get("permissionDecision") or data.get("decision") or data.get("permissionDecision")
-        return str(decision).lower() in ("deny", "block")
-    return False
+        decision = str(inner.get("permissionDecision") or data.get("decision") or data.get("permissionDecision"))
+        reason = str(inner.get("permissionDecisionReason") or data.get("reason") or "")
+        if INERT in reason:
+            return "inert", reason
+        return ("deny" if decision.lower() in ("deny", "block") else "allow"), reason
+    return "allow", ""
+
+
+def refused(code, out):
+    return verdict(code, out)[0] == "deny"
+
+
+def matches(matcher, tool):
+    """Claude Code's matcher rule: empty, missing or `*` matches every tool; anything else is a regular expression.
+    A pattern Claude Code itself could not use matches nothing (it is not this toolkit's hook to judge)."""
+    if matcher in (None, "", "*"):
+        return True
+    try:
+        return re.fullmatch(str(matcher), tool) is not None
+    except re.error:
+        return False
+
+
+def claude_configured(root):
+    """Setup filled in this install's Claude Code hook wrappers (an unrendered copy still holds placeholders)."""
+    try:
+        return "{{" not in (root / ".claude" / "hooks" / "protect-files.sh").read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 def claude_checks(root, shell):
-    """[(label, ok, detail)] for Claude Code's PreToolUse hooks; [] when Claude Code is not set up here."""
+    """[(label, ok, detail)] for this toolkit's own Claude Code PreToolUse hooks (.claude/hooks/*; a user's own hooks
+    are theirs and are not judged). [] when Claude Code is not set up here; a set-up install whose guard hooks no
+    longer cover Write and Bash fails."""
+    configured = claude_configured(root)
     try:
         settings = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    groups = (settings.get("hooks") or {}).get("PreToolUse") or []
+        groups = (settings.get("hooks") or {}).get("PreToolUse") or []
+    except (OSError, ValueError, AttributeError) as exc:
+        return [("Claude Code hooks", False, "settings.json cannot be read: {}".format(exc))] if configured else []
+
     def commands(tool):
         out = []
-        for group in groups:
-            matcher = group.get("matcher") or ""
-            if matcher and re.fullmatch(matcher, tool):
-                out += [h.get("command") for h in group.get("hooks") or [] if isinstance(h.get("command"), str)]
+        for group in groups if isinstance(groups, list) else []:
+            if isinstance(group, dict) and matches(group.get("matcher"), tool):
+                out += [h["command"] for h in group.get("hooks") or []
+                        if isinstance(h, dict) and isinstance(h.get("command"), str) and "/.claude/hooks/" in h["command"]]
         return out
     write, shell_cmds = commands("Write"), commands("Bash")
-    if not write and not shell_cmds:
+    if not write and not shell_cmds and not configured:
         return []
+    if not write or not shell_cmds:
+        return [("Claude Code hooks", False, "Claude Code is set up here, but no toolkit guard hook covers {}".format(
+            " and ".join(t for t, c in (("Write", write), ("Bash", shell_cmds)) if not c)))]
     if shell is None:
         return [("Claude Code hooks", False, "Git Bash was not found, so the hooks cannot run")]
     env = {"CLAUDE_PROJECT_DIR": root.as_posix()}
+
+    def ask(command, tool, tool_input):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": root.as_posix(),
+                   "session_id": "update-canary", "tool_input": tool_input}
+        code, out = run([shell, "-c", command], payload, root, env)
+        return code, verdict(code, out)
+
+    def show(results):
+        return "; ".join("{} -> {}{}".format(c, v[0], "" if code in (0, 2) else " (exit {})".format(code))
+                         for c, code, v in results)
     checks = []
-    deny = {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": root.as_posix(), "session_id": "update-canary",
-            "tool_input": {"file_path": (root / PROBE).as_posix(), "content": "update canary\n"}}
-    results = [(c, *run([shell, "-c", c], deny, root, env)) for c in write]
-    ok = any(code is not None and refused(code, out) for _c, code, out in results)
-    checks.append(("Claude Code refuses a raw plugin write", ok,
-                   "; ".join("{} -> {}".format(c, "could not run: " + out if code is None else "exit %d" % code)
-                             for c, code, out in results)))
-    allow = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": root.as_posix(), "session_id": "update-canary",
-             "tool_input": {"command": "echo toolkit-update-canary"}}
-    for c in shell_cmds:
-        code, out = run([shell, "-c", c], allow, root, env)
-        checks.append(("Claude Code allows a harmless command ({})".format(c), code == 0 and not refused(code, out),
-                       "could not run: " + out if code is None else "exit %d" % code))
+    plugin = {"file_path": (root / PROBE).as_posix(), "content": "update canary\n"}
+    results = [(c, *ask(c, "Write", plugin)) for c in write]
+    ok = any(v[0] == "deny" for _c, _code, v in results) and not any(v[0] in ("inert", "error") for _c, _code, v in results)
+    checks.append(("Claude Code refuses a raw plugin write", ok, show(results)))
+    harmless = {"file_path": (root / HARMLESS).as_posix(), "content": "update canary\n"}
+    results = [(c, *ask(c, "Write", harmless)) for c in write]
+    checks.append(("Claude Code allows a harmless write", all(code == 0 and v[0] == "allow" for _c, code, v in results),
+                   show(results)))
+    results = [(c, *ask(c, "Bash", {"command": "echo toolkit-update-canary"})) for c in shell_cmds]
+    checks.append(("Claude Code allows a harmless command", all(code == 0 and v[0] == "allow" for _c, code, v in results),
+                   show(results)))
     return checks
 
 
@@ -115,6 +170,8 @@ def codex_verdict(code, out):
         return "allow"
     try:
         body = json.loads(out)["hookSpecificOutput"]
+        if INERT in str(body.get("permissionDecisionReason") or ""):
+            return "invalid"                          # the engine failed: a refusal that judged nothing
         if body["hookEventName"] == "PreToolUse":
             decision = body.get("permissionDecision", "allow")
             if decision in ("allow", "deny"):
@@ -145,9 +202,11 @@ def codex_checks(root, shell):
     if not windows and shell is None:
         return [("Codex hook", False, "Bash was not found")]
     patch = "*** Begin Patch\n*** Add File: {}\n+update canary\n*** End Patch".format(PROBE)
+    harmless = "*** Begin Patch\n*** Add File: {}\n+update canary\n*** End Patch".format(HARMLESS)
     checks = []
     for tool, sample, expected, label in (
         ("apply_patch", patch, "deny", "Codex refuses a raw plugin write"),
+        ("apply_patch", harmless, "allow", "Codex allows a harmless write"),
         ("Bash", "echo toolkit-update-canary", "allow", "Codex allows a harmless command"),
     ):
         payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": root.as_posix(),
@@ -197,8 +256,14 @@ def opencode_checks(root):
              "args": {"command": "echo toolkit-update-canary"}}
     mode, output = run([sys.executable, "-B", str(adapter), "pre"], allow, root)
     decision = opencode_verdict(mode, output)
+    write = {"v": 1, "tool": "write", "directory": str(root),
+             "args": {"filePath": str(root / HARMLESS), "content": "update canary\n"}}
+    wmode, woutput = run([sys.executable, "-B", str(adapter), "pre"], write, root)
+    written = opencode_verdict(wmode, woutput)
     return [("OpenCode refuses a raw plugin write", refusal == "deny",
              "could not run: " + out if code is None else refusal),
+            ("OpenCode allows a harmless write", written in ("allow", "advise"),
+             "could not run: " + woutput if wmode is None else written),
             ("OpenCode allows a harmless command", decision in ("allow", "advise"),
              "could not run: " + output if mode is None else decision)]
 

@@ -47,8 +47,11 @@ GIT_BASH = "C:/Program Files/Git/bin/bash.exe"
 
 def _bash():
     """Git Bash, never WSL's launcher: `bash` on PATH can be System32/bash.exe or the WindowsApps alias, and a hook
-    command rendered with it would run in WSL (setup.sh keeps an already filled value, so the wrong one would stick)."""
-    for candidate in (GIT_BASH, shutil.which("bash")):
+    command rendered with it would run in WSL (setup.sh keeps an already filled value, so the wrong one would stick).
+    Also found beside `git` on PATH: a per-user Git install whose PATH holds only Git\\cmd."""
+    git = shutil.which("git")
+    beside_git = str(Path(git).resolve().parent.parent / "bin" / "bash.exe") if git and os.name == "nt" else None
+    for candidate in (GIT_BASH, beside_git, shutil.which("bash")):
         if not candidate or not Path(candidate).is_file():
             continue
         lowered = Path(candidate).as_posix().lower()
@@ -107,12 +110,15 @@ def write_render_config(root, folder):
 
 # --- the guarded update (modding_harness.guarded_update): what is guard code, how to set up, how to check ---------
 
-#: Guard code: the shipped paths `self_rules.install_kind` calls GUARD (S-SELF-GUARD), as posix globs. A release that
-#: changes one of them needs the user's separate go (`--accept-guard-changes`) before it is applied.
+#: Guard code: the shipped paths `self_rules.install_kind` calls GUARD (S-SELF-GUARD), as posix globs, plus the code the
+#: hooks start by themselves (the save vault and housekeeping). A release that changes one of them needs the user's
+#: separate go (`--accept-guard-changes`) before it is applied.
 GUARD_GLOBS = (".claude/hooks/*", ".claude/settings*.json", ".codex/*", ".opencode/hooks/*", ".opencode/plugins/*",
                "agent/guards/*", "tools/agent-harness.py", "tools/skyguard/*", "tools/modding_harness/*",
                "tools/modding-harness.lock.json", "tools/resaver_cli_cache.py", "tools/kb-guard.sh",
-               "tools/session-charter.sh", "GUARD-FILES.sha256")
+               "tools/session-charter.sh", "GUARD-FILES.sha256",
+               # run automatically from the hooks (the save vault, housekeeping's session sweep): user, 2026-11-29
+               "tools/save_vault.py", "tools/housekeep*.py")
 CANARY = "tools/skyguard/update_canary.py"
 #: The files that define the setup and the canary below: a release that changes one runs the new canary AND the
 #: pre-update one (a copy kept beside the staged bundle, so it is the installed bytes).

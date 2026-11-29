@@ -152,7 +152,7 @@ The gateway is an application boundary, not an OS sandbox. Directly launching a 
 writing files through another tool does not acquire gateway protection. `skydoctor` reports the optional
 installation separately from the agent-hook coverage.
 
-On Windows, gateway venv re-execution and bounded Node validation use the existing `CREATE_NO_WINDOW` subprocess flag. This prevents those helper console windows in either desktop mode. Venv re-execution explicitly forwards the current stdin/stdout/stderr handles so hidden callers retain CLI output and bidirectional MCP streaming without buffering or relaying it. Backend and setup child launches need their own visibility qualification; this flag does not change gateway policy or provide a process sandbox.
+On Windows, gateway venv re-execution, bounded Node validation and the House Carl reader use the existing `CREATE_NO_WINDOW` subprocess flag. This prevents those helper console windows in either desktop mode. Venv re-execution explicitly forwards the current stdin/stdout/stderr handles so hidden callers retain CLI output and bidirectional MCP streaming without buffering or relaying it. Backend and setup child launches need their own visibility qualification; this flag does not change gateway policy or provide a process sandbox.
 
 ## Updates and removal
 
@@ -165,6 +165,7 @@ to reconnect it. These commands preserve unrelated server entries and retain reg
 
 The toolkit remains MIT. House Carl and its references remain GPL-3.0-only in their separate package;
 they are downloaded at installation, not included in the toolkit release archive. The MCP SDK is MIT.
-The toolkit's small reader helper calls these installed libraries with the runtime already required by
-House Carl. Maintainers can check the committed helper against a reproducible build with
+The toolkit's small reader helper (`tools/housecarl_integration/validator/`) calls these installed libraries with
+the runtime already required by House Carl; because it is built against them, that folder alone is GPL-3.0-only
+(its `NOTICE.md` and `COPYING`). The toolkit runs the reader only when its SHA-256 is the recorded one. Maintainers can check the committed helper against a reproducible build with
 `python scripts/build_housecarl_reopen.py --verify-runtime`.

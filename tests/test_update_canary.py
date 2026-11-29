@@ -195,3 +195,77 @@ def test_an_unrendered_codex_install_is_not_checked(tmp_path):
     (root / ".codex" / "hooks.json").write_text((REPO / ".codex" / "hooks.json").read_text(encoding="utf-8"))
     code, out = canary(root)
     assert "Codex" not in out and code == 1 and "nothing could be checked" in out, out
+
+
+# --- 4.3.1 release review: false failures on a healthy install, false passes on a broken guard -----------------------
+
+def deny_script(reason):
+    body = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+    return "#!/bin/bash\ncat >/dev/null\necho '" + json.dumps(body) + "'\n"
+
+
+def with_groups(root, extra):
+    settings = root / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["hooks"]["PreToolUse"] = extra + data["hooks"]["PreToolUse"]
+    settings.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_a_star_matcher_a_bad_pattern_and_a_users_failing_hook_still_pass(tmp_path):
+    """Claude Code reads `*` as every tool and ignores a pattern it cannot use; a user's own hook is theirs. None of
+    these may fail the canary on a healthy install, or every update rolls back and the install is marked broken."""
+    root = toolkit(tmp_path, opencode=False)
+    with_groups(root, [{"matcher": "*", "hooks": [{"type": "command", "command": "exit 1"}]},
+                       {"matcher": "[unclosed", "hooks": [{"type": "command", "command": "exit 1"}]},
+                       {"hooks": [{"type": "command", "command": "exit 1"}]}])
+    code, out = canary(root)
+    assert code == 0, out
+
+
+def test_an_inert_write_guard_fails(tmp_path):
+    """GUARD INERT refuses every write because the engine judged nothing: that is a broken guard, not a refusal."""
+    root = toolkit(tmp_path, opencode=False)
+    (root / ".claude" / "hooks" / "protect-files.sh").write_text(
+        deny_script("GUARD INERT: protect-files.sh could not run the toolkit engine"), newline="\n")
+    code, out = canary(root)
+    assert code == 1 and "FAIL  Claude Code refuses a raw plugin write" in out, out
+
+
+def test_a_write_guard_that_refuses_every_write_fails(tmp_path):
+    root = toolkit(tmp_path, opencode=False)
+    (root / ".claude" / "hooks" / "protect-files.sh").write_text(deny_script("refused"), newline="\n")
+    code, out = canary(root)
+    assert code == 1 and "ok    Claude Code refuses a raw plugin write" in out, out
+    assert "FAIL  Claude Code allows a harmless write" in out, out
+
+
+def test_rewired_claude_hooks_fail_instead_of_being_skipped(tmp_path):
+    """A set-up install whose guard hooks no longer cover Write must fail, never silently drop the Claude Code checks."""
+    root = toolkit(tmp_path, opencode=True)
+    settings = root / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    for group in data["hooks"]["PreToolUse"]:
+        if group.get("matcher") == "Edit|Write|NotebookEdit":
+            group["matcher"] = "Edit|MultiEdit"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code, out = canary(root)
+    assert code == 1 and "no toolkit guard hook covers Write" in out, out
+
+
+def test_an_opencode_adapter_that_refuses_writes_fails(tmp_path):
+    root = toolkit(tmp_path, hooks=False)
+    (root / ".opencode" / "hooks" / "skyguard_adapter.py").write_text(
+        "import json, sys\nreq = json.load(sys.stdin)\n"
+        "print('SKYGUARD-OPENCODE ' + json.dumps({'v': 1, 'decision': 'deny' if req['tool'] == 'write' else 'allow'}))\n")
+    code, out = canary(root)
+    assert code == 1 and "FAIL  OpenCode allows a harmless write" in out, out
+
+
+def test_an_inert_codex_refusal_fails(tmp_path):
+    root = codex_toolkit(tmp_path)
+    deny = ('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
+            '"permissionDecisionReason":"GUARD INERT: the Codex hook could not get a verdict"}}')
+    replace_codex_entry(root, "[Console]::WriteLine('" + deny + "')\n", "cat >/dev/null\nprintf '%s\n' '" + deny + "'\n")
+    code, out = canary(root)
+    assert code == 1 and "FAIL  Codex refuses a raw plugin write" in out, out

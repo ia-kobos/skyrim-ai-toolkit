@@ -618,7 +618,8 @@ then downloads it, refuses it unless it matches the SHA-256 GitHub publishes for
 own edited files first, and any change to the guards, which needs a separate yes), and installs nothing until you
 say yes. After applying it runs setup and checks that the installed guards still refuse what they should and allow a
 harmless command; if either fails, the update is rolled back by itself. Every applied update can be undone with
-`python tools/agent-harness.py upgrade-rollback <id> --installed-root . --quiescent`. The check asks GitHub at most
+`python tools/agent-harness.py upgrade-rollback <id> --installed-root . --quiescent`; that restores the files only, so
+run `bash setup.sh --agent auto` and `python tools/skyguard/update_canary.py --root .` after it. The check asks GitHub at most
 once a day, in the background; turn it off with `{"v": 1, "check": false}` in
 `.modding-agent-harness/updates.json`. Skill: `toolkit-update`.
 
@@ -703,9 +704,12 @@ caught two of its own guards asserting nothing.
 
 ## License
 
-MIT -- see [LICENSE](LICENSE). One exception: `tools/libloot/` carries libloot, the LOOT Team's library, as compiled
-wheels plus its complete source, under its own GPL-3.0-or-later license (`tools/libloot/NOTICE.md`, `tools/libloot/COPYING`).
-Only `tools/loot_advisor.py` uses it.
+MIT -- see [LICENSE](LICENSE). Two exceptions:
+- `tools/libloot/` carries libloot, the LOOT Team's library, as compiled wheels plus its complete source, under its own
+  GPL-3.0-or-later license (`tools/libloot/NOTICE.md`, `tools/libloot/COPYING`). Only `tools/loot_advisor.py` uses it.
+- `tools/housecarl_integration/validator/` is the House Carl reader, built against House Carl's GPL-3.0-only
+  libraries, so its source and DLL are GPL-3.0-only (`NOTICE.md`, `COPYING` there). Only the optional House Carl
+  gateway uses it.
 
 ## Credits
 

@@ -35,6 +35,11 @@ def verify_installation(config):
     return len(expected)
 
 
+#: SHA-256 of the shipped reader (tools/housecarl_integration/validator/HouseCarlReopen.dll). The build script refuses
+#: unless a reproducible rebuild from the shipped source gives exactly these bytes; this refuses to run any other.
+READER_SHA256 = "18c0fc25fb0f564c69fc0a287458f49434f096cbe6105198f268b15d1029404b"
+
+
 def reopen_candidate(config, candidate, work):
     """Check the final scratch file with the backend's eager reader."""
     helper = Path(__file__).with_name("validator") / "HouseCarlReopen.dll"
@@ -45,6 +50,8 @@ def reopen_candidate(config, candidate, work):
     try:
         if not helper.is_file():
             raise Refusal("The packaged House Carl reader is missing. Restore it from the toolkit archive.")
+        if sha(helper) != READER_SHA256:
+            raise Refusal("The packaged House Carl reader is not the released one. Restore it from the toolkit archive.")
         if runtime.name not in config["server_hashes"]:
             raise Refusal("The installed House Carl manifest does not cover its runtime configuration.")
         verify_installation(config)
@@ -57,6 +64,9 @@ def reopen_candidate(config, candidate, work):
             detail = (result.stderr.strip() or result.stdout.strip() or "The reader gave no result.")[:1800]
     except subprocess.TimeoutExpired:
         detail = "The reader did not finish within 120 seconds."
+    except FileNotFoundError:
+        detail = ("`dotnet` was not found on PATH. House Carl needs the .NET 10 runtime: install it, or rerun setup, "
+                  "then retry.")
     except (OSError, Refusal) as exc:
         detail = str(exc)
     if detail is not None:

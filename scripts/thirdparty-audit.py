@@ -1619,7 +1619,7 @@ DELIVERY_EXEMPT = [
     ("tools/modding_harness/guarded_update.py", "follows-latest",
      r"Fetch the newest release and stage it for review",
      "the core's guarded update of the toolkit's own GitHub release: it stages only (installs and authorizes "
-     "nothing), with the same SHA-256 and BUILD-INFO checks as release.py; not wired into this toolkit yet"),
+     "nothing), with the same SHA-256 and BUILD-INFO checks as release.py; applied only on the user's go"),
     ("tools/skyguard/shellparse.py", "pipe-to-shell", r"An installer piped to sh \(`curl \.\.\. \| sh`\)",
      "skyguard's own rule documentation, describing what that rule does not treat as decoded text"),
 ]

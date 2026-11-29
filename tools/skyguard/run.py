@@ -167,6 +167,20 @@ def _update_note(project) -> str:
         from skyguard import update_check
         return update_check.session_note(project)
     except Exception:
+        # The update code itself failed to load, likely when an update failed partway. A failed or interrupted update
+        # must still be said: look for its markers directly (the core's names, spelled out: it may not import).
+        found = []
+        for name in (".modding-agent-harness/update-failed.json", ".modding-agent-harness/update-in-flight.json"):
+            try:
+                os.lstat(os.path.join(str(project), name))
+                found.append(name)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                found.append(name + " (unreadable)")
+        if found:
+            return ("TOOLKIT UPDATE NEEDS THE USER: {} exists and the update code could not load, so the guards may be "
+                    "broken. Do not update or trust the hooks; tell the user now.\n".format(", ".join(found)))
         return ""
 
 

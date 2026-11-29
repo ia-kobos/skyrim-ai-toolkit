@@ -65,6 +65,9 @@ CI_ONLY = {
 }
 # changed path prefix -> extra test files (a changed test file always runs itself)
 PATH_TESTS = {
+    # House Carl: no test file is named after gateway.py/runtime.py/files.py, and the reader is not Python at all
+    "tools/housecarl_integration/": ["tests/test_housecarl.py", "tests/test_housecarl_helper_visibility.py"],
+    "scripts/build_housecarl_reopen.py": ["tests/test_housecarl.py"],
     "agent/guards/": ["tests/test_skyguard_shell.py", "tests/test_skyguard_write.py"],
     "agent/": ["tests/test_gen_agent_trees.py"],
     ".github/": ["tests/test_workflows.py", "tests/test_ci_leg.py"],
@@ -134,7 +137,8 @@ def referencing_tests(changed, test_dir=None):
     return out
 
 
-def tests_for(changed):
+def tests_for(changed, ci_only=False):
+    """The test files this push runs for CHANGED; with ci_only, instead the ones CI_ONLY holds back for CI."""
     want = []
     for p in changed:
         if p in CI_ONLY:
@@ -151,7 +155,7 @@ def tests_for(changed):
     seen, out = set(), []
     for t in want:
         rel = str(Path(t).as_posix()).replace(str(REPO.as_posix()) + "/", "")
-        if rel not in seen and rel not in CI_ONLY and (REPO / rel).is_file():
+        if rel not in seen and (rel in CI_ONLY) == ci_only and (REPO / rel).is_file():
             seen.add(rel)
             out.append(rel)
     return out
@@ -308,6 +312,10 @@ def main(argv=None) -> int:
     files = [s for s in SENTINELS if (REPO / s).is_file()] + extra
     if extra:
         print("   tests for changed files: " + ", ".join(extra))
+    held = tests_for(changed, ci_only=True)
+    if held:
+        # Said every time: a pass here does not mean these ran (they are slow or load-sensitive; CI runs them).
+        print("   deferred to CI (not run here): " + ", ".join(held))
     # A process per file keeps a slow test from occupying every worker. Verbose output identifies a timed-out test.
     verbose = [py, "-B", "-m", "pytest", "-p", "no:cacheprovider", "-v", "-rfE", "--durations=10"]
     steps = [(name, verbose + [name], 1200) for name in files]
