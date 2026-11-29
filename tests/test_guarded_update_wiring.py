@@ -204,3 +204,31 @@ def test_a_failed_update_is_said_at_every_session_start_even_with_checking_off(t
     monkeypatch.setenv("SKYGUARD_HOUSEKEEP_SWEEP", "off")    # never spawn the background check from a test
     note = update_check.session_note(root)
     assert "TOOLKIT UPDATE NEEDS THE USER" in note and guarded_update.FAILED_MARKER in note
+
+
+def test_a_failed_update_is_said_even_when_the_update_code_cannot_load(tmp_path, monkeypatch):
+    """Release review 4.3.1: a failed update can leave update_check unimportable; session start must still say so."""
+    import skyguard
+    from skyguard import run
+    monkeypatch.delattr(skyguard, "update_check")
+    monkeypatch.setitem(sys.modules, "skyguard.update_check", None)        # the import now fails
+    assert run._update_note(tmp_path) == ""
+    for name in ("update-failed.json", "update-in-flight.json"):
+        marker = tmp_path / ".modding-agent-harness" / name
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_text("{}")
+        note = run._update_note(tmp_path)
+        assert "TOOLKIT UPDATE NEEDS THE USER" in note and name in note
+        marker.unlink()
+
+
+def test_setup_outside_a_skyrim_folder_stops_without_a_terminal_but_an_update_continues(tmp_path):
+    """No Skyrim executable and no terminal: plain setup stops (it cannot ask); a guarded update re-runs setup on an
+    install already set up there, so it says so and continues instead of failing the update and its rollback."""
+    from conftest import copy_repo
+    game = copy_repo(tmp_path / "noexe")
+    plain = run_setup(game)
+    assert plain.returncode == 1 and "No terminal to ask on" in plain.stderr
+    update = run_setup(game, args=("--agent", "claude", "--guarded-update-python", sys.executable))
+    assert "Continuing: this is a toolkit update" in update.stdout
+    assert "No terminal to ask on" not in update.stderr

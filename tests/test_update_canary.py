@@ -188,6 +188,7 @@ def test_a_codex_hook_that_refuses_everything_fails(tmp_path):
     code, out = canary(root)
     assert code == 1 and "ok    Codex refuses a raw plugin write" in out, out
     assert "FAIL  Codex allows a harmless command" in out, out
+    assert "FAIL  Codex allows a harmless write" in out, out
 
 
 def test_an_unrendered_codex_install_is_not_checked(tmp_path):
@@ -221,6 +222,38 @@ def test_a_star_matcher_a_bad_pattern_and_a_users_failing_hook_still_pass(tmp_pa
                        {"hooks": [{"type": "command", "command": "exit 1"}]}])
     code, out = canary(root)
     assert code == 0, out
+
+
+def _toolkit_deny_hook(root, matcher):
+    """A toolkit hook (under .claude/hooks/, so the canary judges it) that refuses everything, under `matcher`."""
+    (root / ".claude" / "hooks" / "always-deny.sh").write_text(deny_script("refused"), newline="\n")
+    with_groups(root, [{"matcher": matcher, "hooks": [
+        {"type": "command", "command": 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/always-deny.sh"'}]}])
+
+
+def test_a_toolkit_hook_under_a_star_matcher_is_judged_for_every_tool(tmp_path):
+    root = toolkit(tmp_path, opencode=False)
+    _toolkit_deny_hook(root, "*")
+    code, out = canary(root)
+    assert code == 1 and "FAIL  Claude Code allows a harmless command" in out, out
+
+
+def test_a_toolkit_hook_under_a_pattern_claude_code_cannot_use_is_never_run(tmp_path):
+    root = toolkit(tmp_path, opencode=False)
+    _toolkit_deny_hook(root, "[unclosed")
+    code, out = canary(root)
+    assert code == 0, out
+
+
+def test_a_set_up_install_with_no_guard_hooks_left_fails(tmp_path):
+    """Setup rendered the hooks here, so Claude Code is in use: an empty hook list is a broken guard, not "not set up"."""
+    root = toolkit(tmp_path, opencode=True)
+    settings = root / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["hooks"]["PreToolUse"] = []
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code, out = canary(root)
+    assert code == 1 and "no toolkit guard hook covers Write and Bash" in out, out
 
 
 def test_an_inert_write_guard_fails(tmp_path):
