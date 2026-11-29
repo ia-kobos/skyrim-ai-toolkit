@@ -353,9 +353,10 @@ def test_a_retry_after_a_failed_apply_is_not_refused_for_housekeeps_own_reads(se
     assert rows and all(r['recycled'] for r in rows)
 
 
-def test_where_housekeeps_reads_cannot_be_hidden_its_own_look_is_not_someone_elses(setup, monkeypatch):
-    """open_unrecorded falls back to an ordinary read (another owner's file, an ACL): the plan's own read must not
-    make apply refuse "read since the plan" for ever."""
+def test_where_housekeeps_reads_cannot_be_hidden_the_generation_is_kept_and_says_why(setup, monkeypatch):
+    """open_unrecorded falls back to an ordinary read (another owner's file, an ACL): a later read by someone else
+    could not be told apart from housekeep's own (review round 3: carrying its own look forward hid real reads for
+    NTFS's 1-hour, relatime's 24-hour window), so the generation is kept with a named reason."""
     source, cfg, recycler = setup
     helper = b._reads_helper()
     monkeypatch.setattr(helper, 'open_unrecorded', lambda path: open(path, 'rb'))
@@ -365,8 +366,19 @@ def test_where_housekeeps_reads_cannot_be_hidden_its_own_look_is_not_someone_els
                 st = f.stat()
                 os.utime(f, ns=(st.st_mtime_ns - 10**9 * 3 * 86400, st.st_mtime_ns))  # old read: NTFS records the next
     doc = b.plan(cfg)
-    rows = b.apply(doc, cfg, recycler, b.digest(doc))
-    assert rows and all(r['recycled'] for r in rows)
+    assert not doc['actions']
+    assert any(k['reason'] == b.OWN_READS_RECORDED for k in doc['kept']), doc['kept']
+
+
+def test_a_read_since_the_plan_refuses_even_right_after_housekeeps_own_look(setup):
+    """No blind window: apply compares the read time from before any look of housekeep's, never its own."""
+    source, cfg, recycler = setup
+    doc = b.plan(cfg)
+    target = Path(doc['actions'][0]['path']) / 'script.py'
+    s = target.stat()
+    os.utime(target, ns=(int((doc['actions'][0]['last_read'] + 1) * 10**9), s.st_mtime_ns))  # one second later
+    with pytest.raises(b.Refused, match='read since the plan'):
+        b.apply(doc, cfg, recycler, b.digest(doc))
 
 
 def test_a_backup_read_after_the_plan_is_not_archived(setup):

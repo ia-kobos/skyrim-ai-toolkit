@@ -232,7 +232,7 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
     rows = []
     newest = root.stat().st_mtime
     read = 0.0                          # file reads only: listing a directory is what this very walk does
-    seen = 0.0
+    own = False
     for dp, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
         for name in dirs + files:
             p = Path(dp) / name
@@ -258,18 +258,20 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
             after = p.stat()
             if (s.st_size, s.st_mtime_ns, s.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
                 raise Refused(f'backup changed while hashing: {p}')
-            seen = max(seen, after.st_atime)
+            own = own or after.st_atime > s.st_atime
             rows.append(dict(path=p.relative_to(root).as_posix(), bytes=s.st_size, sha256=sha))
     if not any(not r.get('directory') for r in rows):
         raise Refused('empty generation')
-    # last_read: before this look (someone else's read). seen_read: after it. Where the volume records housekeep's own
-    # read anyway (the unrecorded open fell back), a later look compares its "before" with this "after", so housekeep
-    # never mistakes its own read for someone else's.
-    return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read, seen_read=seen)
+    # last_read: the latest read before this look. own_reads_recorded: this look's own read was recorded anyway (the
+    # unrecorded open fell back: another owner's file, an ACL), so a later read by someone else could not be told
+    # apart from it; the planner keeps such a generation instead of guessing.
+    return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read, own_reads_recorded=own)
 
 
 NO_READ_RECORD = ('this drive does not record reads, so a backup still in use cannot be told apart; nothing here is '
                   'archived (fsutil behavior query disablelastaccess shows the setting)')
+OWN_READS_RECORDED = ("housekeep's own reads of these files are recorded (it may not open them without leaving a trace), "
+                      "so a later read by someone else could not be told apart; kept")
 NO_READ_PROBE = ('whether this drive records reads could not be measured (a network drive, or no probe file could '
                  'be made), so a backup still in use cannot be told apart; nothing here is archived')
 _READS_RECORDED = {}
@@ -283,20 +285,30 @@ def source_reads_recorded(folder):
         root = Path(folder)
         dev = root.stat().st_dev
         if dev not in _READS_RECORDED:
-            _READS_RECORDED[dev] = NO_READ_PROBE
             if str(root.resolve()).startswith(('\\\\', '//')):
                 return NO_READ_PROBE
             if os.name == 'nt':
                 import ctypes
                 if ctypes.windll.kernel32.GetDriveTypeW(root.resolve().anchor) == 4:
                     return NO_READ_PROBE
-            with tempfile.TemporaryDirectory(dir=root, prefix='.housekeep-read-probe-') as directory:
-                probe = Path(directory) / 'access-probe'
+            # A short-lived hidden folder in the source (the planner skips dot-names), so `report` writes this much.
+            directory = Path(tempfile.mkdtemp(dir=root, prefix='.housekeep-read-probe-'))
+            try:
+                probe = directory / 'access-probe'
                 probe.write_bytes(b'.')
                 old = time.time() - 3 * DAY
                 os.utime(probe, (old, old))
                 probe.read_bytes()
-                _READS_RECORDED[dev] = '' if probe.stat().st_atime > old + 3600 else NO_READ_RECORD
+                answer = '' if probe.stat().st_atime > old + 3600 else NO_READ_RECORD
+            finally:
+                try:
+                    (directory / 'access-probe').unlink(missing_ok=True)
+                    directory.rmdir()
+                except OSError:
+                    answer = NO_READ_PROBE + '; its probe folder {} could not be removed'.format(directory)
+            if answer.startswith(NO_READ_PROBE):
+                return answer                                    # not cached: the next run probes again
+            _READS_RECORDED[dev] = answer
         return _READS_RECORDED[dev]
     except OSError:
         return NO_READ_PROBE
@@ -337,6 +349,8 @@ def plan(cfg, protect=lambda p: '', now=None):
                     reason = 'generation too recent/active'
                 elif snap['last_read'] > now - cfg.get('active_hours', 48) * 3600:
                     reason = 'generation recently read'
+                elif snap['own_reads_recorded']:
+                    reason = OWN_READS_RECORDED
                 elif all(Path(f['path']).suffix.lower() in INTERMEDIATES for f in snap['files'] if not f.get('directory')):
                     reason = 'only disposable intermediates; cleanup separately, do not archive'
                 if reason:
@@ -344,7 +358,7 @@ def plan(cfg, protect=lambda p: '', now=None):
                 else:
                     actions.append(dict(path=str(p), source=str(root), purpose=source['reason'],
                         files=snap['files'], bytes=sum(f['bytes'] for f in snap['files']),
-                        object_id=digest(snap['files']), newest=newest, last_read=snap['seen_read']))
+                        object_id=digest(snap['files']), newest=newest, last_read=snap['last_read']))
     return dict(v=1, kind='cold-backup-archive', created=now, config_sha256=digest(c),
                 destination=c['destination'], actions=actions, kept=kept, local_reserves=reserves,
                 unselected_entries=unselected)
@@ -412,12 +426,12 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
             raise Refused('backup changed since plan')
         if 'last_read' not in a:
             raise Refused('plan predates the read check; plan again')
-        # Compared with housekeep's own latest look (the plan's, then this apply's), never the clock.
-        if current['last_read'] > looked.get(a['path'], a['last_read']):
+        # Recorded read times only, never the clock: a read by anyone since the plan's look refuses.
+        if current['own_reads_recorded']:
+            raise Refused(OWN_READS_RECORDED)
+        if current['last_read'] > a['last_read']:
             raise Refused('backup read since the plan (someone may be using it); original retained')
-        looked[a['path']] = max(a['last_read'], current['seen_read'])
         return p
-    looked = {}
     # Refuse any already-stale member before the first archive or retirement.
     for a in doc['actions']:
         checked_source(a)
@@ -515,7 +529,8 @@ def review(cfg, budget=None):
                 if _provably_gone(target):
                     if c['obsolete'].get(record['id'], {}) != marker.get('obsolescence'):
                         raise Refused('stale pending retirement record: its archive is gone, but the obsolete '
-                                      'declaration it was approved under changed; {} is kept for review'.format(pending))
+                                      'declaration it was approved under changed; {} is kept for review. Restore that '
+                                      'declaration to finish the retirement, or decide by hand'.format(pending))
                     rows.append(dict(id=record['id'], state='retired', pending=True,
                                      reason='an interrupted prune recycled it; the next prune writes its tombstone'))
                     continue
@@ -616,8 +631,8 @@ def prune(doc, cfg, approved_sha256, recycler=None):
         if tomb.exists() or _still_in_place(archive):
             try:
                 _pending_path(dest, row['id']).unlink()
-            except FileNotFoundError:
-                pass
+            except OSError:
+                pass  # silent-ok: an inert marker (its tombstone exists, or its archive is in place) left behind
     if failures:
         raise Refused('backup recycling incomplete: {} recycled, {} failed/left in place: {}'.format(
             len(removed)-len(failures), len(failures), failures))
