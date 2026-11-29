@@ -4,12 +4,16 @@
 
 - House Carl validates the final staged plugin with its full reader before publishing (#28).
   To author a Weather variant, forward an existing Weather record and edit it.
+  The reader runs only when its hash matches the released build, and a candidate that changes while it is being
+  validated is not published. The reader ships with its own GPL-3.0 notice (`tools/housecarl_integration/validator/`).
 
 - **Updates check themselves and roll back on failure.** "Update the toolkit" now stages the release for review,
   asks a separate yes for any change to the guards, then applies it, runs setup and checks the installed guards
-  (each agent's hooks must refuse a raw plugin write and allow a harmless command). If setup or that check fails,
-  the updater restores the previous files and checks the restored guards. If recovery cannot be verified, every Claude Code and
-  Codex session start says so and further updates refuse until you have looked (`update-clear-failed`).
+  (each agent's hooks must refuse a raw plugin write and allow a harmless write and a harmless command; a hook that
+  answers GUARD INERT fails). If setup or that check fails, the updater restores the previous files and checks the
+  restored guards. If recovery cannot be verified, every Claude Code and Codex session start says so and further
+  updates refuse until you have looked (`update-clear-failed`). Changes to the save vault and housekeeping count as
+  guard changes and need that separate yes.
 
 - **The detached-launch detector now lives in the shared core** (`tools/modding_harness/detached.py`), so the X4
   toolkit can use the same one. The guard refuses what 4.3 refused; `tools/skyguard/detached.py` keeps the toolkit's
@@ -17,12 +21,17 @@
 - Shared preservation core pinned to a350c0d (public core master, PRs #18, #21, #22 and #23). The updater
   preserves Unix execute bits from verified release ZIPs, and refuses a release ZIP holding a file name that the
   ZIP reader or Windows would change while unpacking it.
-- Housekeep removes the Recycle Bin size and item-count query. Foreground and background commands
-  use one worker per install with default CPU, memory and I/O controls.
+- Housekeep recycles one item at a time through the Windows shell and checks where each item landed. It no longer
+  asks for the Recycle Bin's size and item count first: a full bin empties its oldest items, as Windows always does.
+  One housekeep worker runs per install. Only background work (the session sweep and the daily run) runs under the
+  CPU, memory and I/O limits; a command you ask for waits for a running background job, says so, and runs unlimited.
 - Housekeeping (the archive helper shared with the X4 toolkit): a stray X4 save is recognised by its name too, never
   archived; small top-level `.json`, `.jsonl` and `.log` evidence stays local beside `ARCHIVED.md` (still in the
-  zip); hashing a file no longer records a read, so housekeeping's own look never holds a folder; the restore line
-  in `ARCHIVED.md` names the helper by its full path.
+  zip); housekeeping's content hash no longer records a read of the file it hashes, so that look never holds a
+  folder; the restore line in `ARCHIVED.md` names the helper by its full path.
+- The shared archive helper treats a save copy with a further suffix (`.ess.tmp`, `.ess.bak`) as a save, refuses to
+  archive a name Windows would change on restore (a trailing space or dot, or a reserved character), and a restore no
+  longer stops at a kept-local file you changed since: the archived copy is written beside it as `<name>.from-archive`.
 - Skyrim protects `.ess` and `.skse` during archive selection and restore. The shared helper uses each toolkit's
   packaged save policy. Archive receipts can add protected extensions.
 - Fixed: on Linux and macOS, resolving a very long path in the guard took time quadratic in its length (core

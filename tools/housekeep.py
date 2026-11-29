@@ -27,7 +27,7 @@ What it never touches, whatever the config says: saves (.ess/.skse), anything un
 `active_hours` (another session is probably still working there). When git cannot say which files are tracked in a
 root that is in a work tree, `report`, `plan` and `apply` refuse (exit 1) instead of planning without that protection.
 
-Cross-run retirement uses the Recycle Bin (Windows: FOF_ALLOWUNDO). Unrecyclable items stay in place;
+Cross-run retirement uses the Recycle Bin (Windows: the shell's per-item recycle, each destination verified). Unrecyclable items stay in place;
 there is no automatic permanent fallback. Same-run owned staging may be cleaned by its creator.
 The bin frees no disk space until it is emptied; that is the user's call. A file the bin refuses is reported
 FAILED and left in place; off Windows there is no Recycle Bin implementation, so every removal is reported that way.
@@ -77,7 +77,7 @@ CLASSES = ("derived", "recreatable", "build", "link", "gzip", "launch", "snapsho
 # console), so each PowerShell recycle call opened its own visible window -- one per archived folder, hundreds of
 # them flashing on the user's desktop.
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}      # CREATE_NO_WINDOW
-RECYCLE_BATCH = 500                                                        # paths per PowerShell call
+RECYCLE_BATCH = 500                                                        # paths per recycle call
 DEFAULTS = {
     "obsolete_items": {},            # exact bytes + explicit reason/evidence; never age alone
     "backup_archive": {},            # opt-in cold backups; docs/BACKUP-ARCHIVE.md

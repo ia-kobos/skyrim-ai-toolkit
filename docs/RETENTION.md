@@ -267,7 +267,7 @@ folder, a named `scratch` folder (or that folder itself), or the system temp fol
 refuses (`FAILED ... refused: <why>`, nothing sent to the bin) a drive root, the home folder, the toolkit or install
 folder or one above it, a link, a `Saves` folder or anything in one, a save or a folder holding one, and a Forever
 name (a `*backup*` folder below the allowed folder, `known-good*`, `AUDIT_LOG.txt`). The session-start hook runs
-`housekeep.py session .claude/diag/housekeep-session.txt` detached and shows that file's line at the next start.
+`housekeep.py session .claude/diag/housekeep-session.txt` in the background (hidden, no window) and shows that file's line at the next start.
 
 `apply` runs the classes in a fixed order (derived, recreatable, build, link, gzip, launch, snapshot, scratch,
 superseded, archive, expire) and prints every refusal with its reason. A refusal is not an error to work around: re-run `plan`.
@@ -281,7 +281,7 @@ Cleanup never runs in the background on its own: there is no scheduled task and 
 Claude Code session, the session-start hook checks whether the daily run is due (at most once every
 `daily_every_hours`, 20; not while a process in `pause_while_running` runs, such as the game or SteamVR). If it is,
 the hook prints one line into the session **before anything starts** -- what will run, which approved version, where
-the log is -- and then starts `housekeep.py session` detached without a window. One worker per install runs at a
+the log is -- and then starts `housekeep.py session` in the background without a window. One worker per install runs at a
 time. On Windows the worker and its children have a 0.75% machine CPU cap and a 384 MiB committed-memory cap.
 Foreground commands use the same budget. The worker paces its own reads and writes
 toward 4 MiB/s combined and 400 I/O operations/s. Native calls and OS cache activity may

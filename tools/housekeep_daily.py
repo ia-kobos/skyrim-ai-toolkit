@@ -2,7 +2,7 @@
 
 Governance (user ruling 2026-10-29): cleanup never runs unattended in the background. The session-start hook asks
 `announcement()` -- a fast check that prints one line into the session BEFORE anything starts -- and then
-`housekeep.py session` (detached, no window, low priority) calls `run()`. `run()` is time-boxed (daily_minutes),
+`housekeep.py session` (background, no window, low priority) calls `run()`. `run()` is time-boxed (daily_minutes),
 at most once every daily_every_hours, skipped while a process in pause_while_running runs, and it APPLIES only when
 the housekeep code matches approved_sha256; otherwise it only plans and writes REVIEW-NEEDED.md. Its summary is the
 next session's start note. Policy: docs/RETENTION.md.
