@@ -14,8 +14,9 @@
 - **The detached-launch detector now lives in the shared core** (`tools/modding_harness/detached.py`), so the X4
   toolkit can use the same one. The guard refuses what 4.3 refused; `tools/skyguard/detached.py` keeps the toolkit's
   wiring, and the mutation twins now break the core copy.
-- Shared preservation core pinned to e9281cd (includes public core master and PRs #22 and #23). The updater
-  preserves Unix execute bits from verified release ZIPs.
+- Shared preservation core pinned to a350c0d (public core master, PRs #18, #21, #22 and #23). The updater
+  preserves Unix execute bits from verified release ZIPs, and refuses a release ZIP holding a file name that the
+  ZIP reader or Windows would change while unpacking it.
 - Housekeep removes the Recycle Bin size and item-count query. Foreground and background commands
   use one worker per install with default CPU, memory and I/O controls.
 - Housekeeping (the archive helper shared with the X4 toolkit): a stray X4 save is recognised by its name too, never
