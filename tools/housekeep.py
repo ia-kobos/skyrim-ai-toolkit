@@ -56,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from urllib.parse import unquote
 from pathlib import Path
 import importlib.util
@@ -2105,6 +2106,30 @@ def report(cfg) -> int:
     return 0
 
 
+FOREGROUND_WAIT = 2 * 3600     # seconds a command the user asked for waits for a background run to finish
+
+
+def foreground(cfg, operation):
+    """Run a command the user asked for. It never waits under the background caps (user, 2026-11-29: only background,
+    non-owner-directed work follows the CPU, memory and I/O limits) and is never refused because a background run holds
+    the worker lock: it waits for that run to finish, saying so, then runs at full speed."""
+    from modding_harness.locking import exclusive
+    lock = Path(cfg["root"]) / ".claude" / "diag" / "housekeep" / "background.lock"   # housekeep_budget.worker_slot's
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive(lock, wait=0))
+        except TimeoutError:
+            print("housekeep: a background run is active; waiting for it to finish (up to {} min)".format(
+                FOREGROUND_WAIT // 60), file=sys.stderr, flush=True)
+            try:
+                stack.enter_context(exclusive(lock, wait=FOREGROUND_WAIT))
+            except TimeoutError:
+                print("housekeep: the background run did not finish in time; nothing was done", file=sys.stderr)
+                return 1
+        return operation()
+
+
 def main(argv, *, cli=False) -> int:
     args = list(argv)
     cfg_path = None
@@ -2122,11 +2147,15 @@ def main(argv, *, cli=False) -> int:
         return 2
     cmd = args.pop(0) if args else "report"
     try:
-        if cli and cmd not in ("announce", "version"):
-            if cmd == "session" and sweep_switched_off():
+        if cli and cmd == "session":
+            # The session sweep is background work nobody asked for: it runs under the resource caps, and skips
+            # quietly when another worker is active.
+            if sweep_switched_off():
                 return 0
             from modding_harness.housekeep_budget import run
-            return run(cfg["root"], lambda: _run(cmd, args, cfg), busy_code=0 if cmd == "session" else 1)
+            return run(cfg["root"], lambda: _run(cmd, args, cfg), busy_code=0)
+        if cli and cmd not in ("announce", "version"):
+            return foreground(cfg, lambda: _run(cmd, args, cfg))
         return _run(cmd, args, cfg)
     except Exception as e:                           # fail closed: a protection that cannot be evaluated refuses
         if not isinstance(e, (ProtectionUnavailable, OSError, ValueError, KeyError)) \
