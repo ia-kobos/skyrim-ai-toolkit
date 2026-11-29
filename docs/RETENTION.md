@@ -72,9 +72,12 @@ again. So:
 1. **Report, plan, apply -- never one step.** The plan records each file's hash; apply re-checks it and refuses
    anything that changed.
 2. **Recycle Bin (or Trash) by default.** Permanent eligibility requires both gates above, except same-run scratch.
-   An item too big for the Bin, a network item without a recycling route, or unknown/disabled Bin capacity stays
-   in place and is reported in-session. Any exact-item permanent-deletion decision belongs to the user; cleanup
-   never silently falls back to it. Recycling frees no disk space until the Bin is deliberately emptied.
+   Each item is recycled on its own and the move is checked. An item the Bin refuses, a network item without a
+   recycling route, a volume or policy that disables recycling, or a move that cannot be confirmed stays in place
+   and is reported in-session. The Bin keeps itself within its size limit by permanently emptying its OLDEST items,
+   so recycling a lot can push earlier items out; how large to let it grow is the user's setting. Any exact-item
+   permanent-deletion decision belongs to the user; cleanup never silently falls back to it. Recycling frees no disk
+   space until the Bin is deliberately emptied.
 3. **Leave active work alone.** Task archival checks whole-task write/read activity, pins, Live state,
    resource-job ownership, ownership receipts and repository/save protections. Recent reads independently veto
    archival. If read recording cannot be proven with same-run owned scratch on the same volume, only an explicitly
@@ -296,7 +299,8 @@ run. `"daily_enabled": false` turns the daily run off; `python tools/housekeep.p
 print right now.
 
 Windows receives each eligible item through its recycle-only operation. Housekeep verifies the returned
-payload for each item and reports refusals individually. Windows applies its normal Bin retention policy.
+payload for each item and reports refusals individually. Windows applies its normal Bin retention policy: when the
+Bin passes its maximum size (set per drive in the Recycle Bin's properties), it permanently deletes its oldest items.
 
 ### The archive
 

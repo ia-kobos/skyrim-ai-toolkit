@@ -211,6 +211,53 @@ class ArchiveFolder(Base):
                         ha.restore_archive(stub)
                 self.assertEqual(before, tree_hash(t))
 
+    def test_a_save_copy_with_another_suffix_is_a_save(self):
+        """A save copy such as `Save3.ess.bak` or `failed-checkpoint.ess.tmp` may be the only one left (release review
+        2026-11-29: one sits in this install's agent output)."""
+        for name in ("Save3.ess.bak", "failed-checkpoint.ess.tmp", "Save3.SKSE.old", "save_001.xml.gz.bak"):
+            with self.subTest(name=name):
+                self.assertTrue(ha.is_save(self.d / "out" / "task" / name))
+        for name in ("notes.essay.txt", "process.txt", "skse.log"):
+            with self.subTest(name=name):
+                self.assertFalse(ha.is_save(self.d / "out" / "task" / name))
+        t = self.task()
+        touch(t / "deep" / "failed-checkpoint.ess.tmp", b"a save")
+        with self.assertRaisesRegex(ha.ArchiveError, "saves are never archived"):
+            ha.archive_folder(t, self.nas, self.recycler)
+        self.assertEqual(b"a save", (t / "deep" / "failed-checkpoint.ess.tmp").read_bytes())
+
+    def test_archiving_refuses_a_name_windows_would_change(self):
+        """Refused when archiving, not only at restore: an archive holding such a name could never come back."""
+        t = self.task()
+        bad = str(t / "trailing.")
+        with open("\\\\?\\" + bad if os.name == "nt" else bad, "wb") as out:   # Win32 cannot name it any other way
+            out.write(b"x")
+        calls = []
+        # Off Windows the name is legal and only the new check refuses it; on Windows the source cannot even be read.
+        with self.assertRaisesRegex(ha.ArchiveError, "unreadable" if os.name == "nt" else "Windows would change"):
+            ha.archive_folder(t, self.nas, lambda ps: calls.extend(ps) or {})
+        self.assertFalse(self.nas.exists())
+        self.assertEqual([], calls)
+        if os.name == "nt":
+            os.remove("\\\\?\\" + bad)                     # this test's own file, which the scratch cleanup cannot name
+        with patch.object(ha, "_walk", lambda src, save_exts=(): iter([(str(t), [], ["ordinary.txt", "trailing."])])):
+            with self.assertRaisesRegex(ha.ArchiveError, "Windows would change"):   # the check itself, on every OS
+                ha._members(t)
+        self.assertTrue(ha.windows_rewrites("trailing.") and ha.windows_rewrites("a ") and ha.windows_rewrites("q?"))
+        self.assertFalse(ha.windows_rewrites("ordinary.txt"))
+
+    def test_a_changed_kept_file_does_not_block_the_restore(self):
+        """A README or log kept beside the stub may change after archiving; the rest still comes back, and the archived
+        copy of that file lands beside it, never over it."""
+        t = self.task()
+        ha.archive_folder(t, self.nas, self.recycler)
+        self.assertTrue((t / "README.md").exists())                 # kept local by KEEP_PATTERNS
+        touch(t / "README.md", b"# notes, edited after archiving")
+        ha.restore_archive(t / ha.STUB)
+        self.assertEqual(b"# notes, edited after archiving", (t / "README.md").read_bytes())
+        self.assertEqual(b"# notes", (t / "README.md.from-archive").read_bytes())
+        self.assertTrue((t / "build" / "big.bin").exists())
+
     def test_worktree_git_file_is_refused_by_archive_helper(self):
         t = self.task()
         touch(t / '.git', b'gitdir: elsewhere')
