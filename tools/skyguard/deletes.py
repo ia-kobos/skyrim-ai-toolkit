@@ -856,6 +856,22 @@ def _assigned_value(name: str, command: str) -> Optional[str]:
     return vals.pop() if len(vals) == 1 and "" not in vals else None
 
 
+def _written_once(word: str, command: str, dialect: str) -> bool:
+    """Every variable `word` uses is written exactly once in the command, and nothing poisons resolution (assign.py):
+    the one assignment _assigned_value finds is then the value. Review of 54a1dae (H2, scalar half): `$d='C:/x'; set d
+    '<install>/Data'; Move-Item -LiteralPath $d ...` (also `sv`, `tee -Var d`) rewrites $d without spelling `$d =`,
+    and reading the source through the text guess lifted the unresolved-move refusal. The count is PowerShell's only:
+    `set d` writes without spelling `$d =`, while bash's hidden writers (read, printf -v, declare, ...) are poison, and
+    its over-count (`echo "ROOT=$ROOT"`) would only lose the precise S-DEL-INSTALL name."""
+    from . import assign
+    if assign.poisoned(command, dialect):
+        return False
+    if dialect != "powershell":
+        return True
+    counts = assign.write_counts(assign.normalize(command))
+    return all(counts.get((m.group(1) or m.group(2)).lower(), 0) == 1 for m in _VAR_REF.finditer(word))
+
+
 def _expand_assigned(word: str, command: str) -> str:
     """The word with each variable the command itself assigns one value replaced by that text, three levels deep
     (`B="$P/.claude/backups"`, `P="C:/Game"`). A pricing aid for where a MOVE lands or starts (final review B-I1:
@@ -976,7 +992,8 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
                     d = _landing(e, dst, command, cwd, env)
                 dz = targets.zone(place(d)[1], roots) if d is not None else ""
                 a = None if src is UNRESOLVED else targets.resolve_operand(e, src, cwd, env)
-                if a is None and src is not UNRESOLVED and _expand_assigned(src, command) != src:
+                if a is None and src is not UNRESOLVED and _expand_assigned(src, command) != src and \
+                        _written_once(src, command, e.dialect):
                     a = targets.resolve_operand(e, _expand_assigned(src, command), cwd, env)
                 if a is None:
                     if dz in RULE_OF:

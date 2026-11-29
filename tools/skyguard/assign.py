@@ -56,6 +56,7 @@ expands %K% when the LINE is read, before `set` runs.
 """
 from __future__ import annotations
 
+import functools
 import re
 from typing import Callable, Dict, Optional, Tuple
 
@@ -144,12 +145,21 @@ _PRINTF_V = re.compile(r"-[A-Za-z]{0,8}v")
 _WAIT_P = re.compile(r"-[A-Za-z]{0,8}p")
 _PS_VAR_CMDLET = re.compile(r"(?<![\w-])(?:set|new|get|clear|remove)-variable(?![\w-])|(?<![\w$-])(?:sv|nv|gv|clv|rv)"
                             r"(?![\w-])", re.IGNORECASE)
+# Review of 54a1dae (H2): writers of a variable that never spell `$name`. Tee-Object / tee writes one with -Variable
+# (any prefix from -va); a splat or hashtable key may be a common variable parameter (`@{OutVariable='p'}`, `ov=`);
+# PowerShell takes the en/em dashes and the horizontal bar as `-`; Import-LocalizedData -BindingVariable writes one.
+# (`set p ...`, Set-Variable's alias, is counted as a write of p by write_counts, which every resolution checks.)
+_PS_DASH = "-\u2013\u2014\u2015"
+_PS_TEE_VAR = re.compile(r"[" + _PS_DASH + r"]va[a-z]{0,6}(?![\w-])", re.IGNORECASE)
+_PS_KEY_SET = re.compile(r"(?:^|(?<=[\s;{(@]))([A-Za-z]{2,32})[ \t]{0,64}=(?!=)")
+_PS_PSDEFAULT = re.compile(r"psdefaultparametervalues", re.IGNORECASE)
 _PS_WORDS = re.compile(r"variable:|\[ref\]|psvariable|sessionstate|invokescript|\.value\s{0,64}=(?!=)"
                        r"|(?<![\w-])(?:iex|invoke-expression)(?![\w-])|\$\{?(?:script|global|private|using|local):"
                        r"|=\s{0,64}\{|(?:^|[\s;|(){}=])[&.]\s{0,64}[${]", re.IGNORECASE)
 _PS_QUOTED_CALL = re.compile("(?:^|[\\s;|(){}=])[&.]\\s{0,64}['\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e]")
-_PS_PARAM = re.compile(r"(?<![\w-])-([A-Za-z]{2,32})(?![\w-])")
-_PS_VAR_PARAMS = ("outvariable", "errorvariable", "warningvariable", "informationvariable", "pipelinevariable")
+_PS_PARAM = re.compile(r"(?<![\w\-\u2013\u2014\u2015])[\-\u2013\u2014\u2015]([A-Za-z]{2,32})(?![\w-])")
+_PS_VAR_PARAMS = ("outvariable", "errorvariable", "warningvariable", "informationvariable", "pipelinevariable",
+                  "bindingvariable")
 _PS_VAR_ALIASES = frozenset(("ov", "ev", "wv", "iv", "pv"))
 
 
@@ -210,6 +220,12 @@ def poisoned(text: str, dialect: str, evals=None) -> str:
             p = m.group(1).lower()
             if p in _PS_VAR_ALIASES or any(v.startswith(p) for v in _PS_VAR_PARAMS):
                 return "variable-parameter"
+        for m in _PS_KEY_SET.finditer(t):
+            p = m.group(1).lower()
+            if p in _PS_VAR_ALIASES or any(v.startswith(p) for v in _PS_VAR_PARAMS + ("variable",)):
+                return "variable-key"
+        if _PS_PSDEFAULT.search(t):
+            return "psdefaultparametervalues"
     if dialect == "bash":
         for p in _PIECE.finditer(t):
             piece = p.group()
@@ -222,6 +238,8 @@ def poisoned(text: str, dialect: str, evals=None) -> str:
         if w == ".":
             return "dot-source"
         if dialect != "bash":
+            if w in ("tee", "tee-object") and any(_PS_TEE_VAR.match(r) for r in rest):
+                return "tee-variable"
             continue
         if w == "eval" and evals is not None and len(rest) == 1 and _EVAL_VAR.fullmatch(rest[0]):
             evals.append(_EVAL_VAR.fullmatch(rest[0]).group(1))
@@ -444,13 +462,18 @@ _PS_HASH_KEY = re.compile(r"[ \t\r\n;]*(?:(" + _IDENT + r")|'(" + _IDENT + r")'|
 _PS_HASH_CONST = re.compile(r"\$(?:true|false|null)(?![\w:])", re.IGNORECASE)
 _PS_HASH_END = re.compile(r"[ \t\r\n;]*\}")
 _PS_HASH_SEP = re.compile(r"[ \t]{0,64}[;\r\n}]")
+_PS_HASH_TAIL = re.compile(r"[ \t]{0,64}(?:[;\r\n]|\Z)")
 
 
+@functools.lru_cache(maxsize=256)
 def ps_splat(text: str, name: str) -> Optional[Dict[str, str]]:
     """{key (lower case): value} of the literal hashtable `$name = @{...}` the command certainly assigns, for a
-    PowerShell splat `@name`; None when that is not certain (see above). Linear: one pass over the hashtable."""
+    PowerShell splat `@name`; None when that is not certain (see above). Linear: one pass over the hashtable. Cached
+    (review L2: two rules ask for each mover); callers must not change the dict it returns."""
     if not name or poisoned(text, "powershell"):
         return None
+    if write_counts(normalize(text)).get(name.lower(), 0) != 1:
+        return None                                     # review H2: written somewhere without spelling `$name`
     uses = list(re.finditer(_PS_VAR_NAMED % re.escape(name), text, re.IGNORECASE))
     if len(uses) != 1:
         return None
@@ -461,7 +484,8 @@ def ps_splat(text: str, name: str) -> Optional[Dict[str, str]]:
     while True:
         end = _PS_HASH_END.match(text, i)
         if end:
-            return out
+            # Review H1: the table must be the whole value (`@{..} + @{LiteralPath=..}`, `@{..} | % {...}` are not).
+            return out if _PS_HASH_TAIL.match(text, end.end()) else None
         k = _PS_HASH_KEY.match(text, i)
         if not k:
             return None

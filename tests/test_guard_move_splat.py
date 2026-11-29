@@ -1,12 +1,20 @@
 """Move splat fix (2026-11-29): a whole-folder move or rename of a protected root folder (the install, Data, the
 settings folder, Saves) is S-MOVE-ROOT however it is spelled -- a splatted hashtable (`Move-Item @p`, `mv @p`,
 `move @p`, `Rename-Item @p`, `rni @p`, `ren @p`) included, from inside the install and from outside it. One save file
-stays free (the save vault keeps every version). Every command here is parser input, never executed."""
+stays free (the save vault keeps every version). Every command here is parser input, never executed.
+
+Run twice: here with the review root, and by tests/test_guard_move_splat_spaces.py with a root and a settings folder
+whose paths hold spaces (review of 54a1dae: the review root hid a word-splitting bypass)."""
+import base64
+
 import pytest
 
-from test_review_guards import ROOT, Audit, paths, shell_rules
+from test_review_guards import Audit, paths, shell_rules
 
-CONFIG = "C:/Review/Config"
+ROOT_SETS = {"review": ("C:/Review/Game", "C:/Review/Config"),
+             "spaces": ("C:/Probe Games/The Elder Scrolls V Skyrim VR",
+                        "C:/Users/Probe User/Documents/My Games/Skyrim VR")}
+ROOT, CONFIG = ROOT_SETS[globals().get("ROOT_SET", "review")]
 ROOTS = paths.Roots(paths.path_to_regex(ROOT), paths.path_to_regex(CONFIG),
                     install_dirs=(ROOT.lower(),), config_dirs=(CONFIG.lower(),))
 CWDS = (ROOT, "C:/scratch")
@@ -21,9 +29,9 @@ class Rules(Audit):
         self.ids.append(rule_id)
 
 
-def judge(command, cwd):
+def judge(command, cwd, shell="powershell"):
     audit = Rules()
-    v = shell_rules.decide(command, ROOTS, audit, cwd=cwd, shell="powershell", env={})
+    v = shell_rules.decide(command, ROOTS, audit, cwd=cwd, shell=shell, env={})
     return v, audit.ids
 
 
@@ -161,6 +169,10 @@ def test_a_quoted_at_word_is_a_file_name_not_a_splat():
     command = "$p=@{LiteralPath='%s/Data'}; Move-Item -LiteralPath '@p' -Destination 'C:/x'" % ROOT
     execs = [e for e in shellparse.parse(command, "powershell").execs if e.program == "move-item"]
     assert [e.argv for e in execs] == [("-LiteralPath", "@p", "-Destination", "C:/x")]
+    # Beside a real splat, the quoted word is still a file name (the splat reader expands only `@q`).
+    command = "$p=@{LiteralPath='%s/Data'}; $q=@{Destination='C:/x'}; Move-Item -LiteralPath '@p' @q" % ROOT
+    execs = [e for e in shellparse.parse(command, "powershell").execs if e.program == "move-item"]
+    assert [e.argv for e in execs] == [("-LiteralPath", "@p", "@q"), ("-LiteralPath", "@p", "-Destination", "C:/x")]
 
 
 def test_the_literal_spelling_follows_the_splatted_exec():
@@ -238,3 +250,162 @@ def test_splat_alias_keys_name_the_literal_path(key, target, cwd):
     v, ids = judge("$p=@{%s='%s'; Destination='C:/elsewhere'}; Move-Item @p" % (key, target), cwd)
     want = ("S-MOVE-ROOT", "S-SAVE-STORE") if target == ROOT else ("S-MOVE-ROOT",)
     assert v.decision == "deny" and ids[0] in want, (v, ids)
+
+
+# ---- Review of 54a1dae: bypasses of the splat reader and its fail-closed scan ---------------------------------------
+DATA = ROOT + "/Data"
+
+
+def _enc(code):
+    return base64.b64encode(code.encode("utf-16-le")).decode("ascii")
+
+
+def _bypasses(t):
+    """Moves of the protected folder t that the splat reader must never read as certain."""
+    return [
+        # H1: the table is not the whole value.
+        "$p=@{Destination='C:/x'} + @{LiteralPath='%s'}; Move-Item @p" % t,
+        "$p=@{Destination='C:/x'} | %% { $_.LiteralPath='%s'; $_ }; Move-Item @p" % t,
+        "$p=@{Destination='C:/x'}.Clone(); $q='%s'; Move-Item @p -LiteralPath $q" % t,
+        # H2: writers that never spell `$p`.
+        "$p=@{Force=$true}; set p @{LiteralPath='%s'; Destination='C:/x'}; Move-Item @p" % t,
+        "$p=@{Force=$true}; @{LiteralPath='%s'; Destination='C:/x'} | Tee-Object -Variable p; Move-Item @p" % t,
+        "$p=@{Force=$true}; @{LiteralPath='%s'; Destination='C:/x'} | tee -Var p; Move-Item @p" % t,
+        "$p=@{Force=$true}; $h=@{OutVariable='p'}; Get-Item '%s' @h; Move-Item @p -Destination 'C:/x'" % t,
+        "$p=@{Force=$true}; $h=@{ov='p'}; Get-Item '%s' @h; Move-Item @p -Destination 'C:/x'" % t,
+        "$p=@{Force=$true}; Get-Item '%s' \u2013ov p; Move-Item @p -Destination 'C:/x'" % t,
+        "$p=@{Force=$true}; Get-Item '%s' \u2014OutVariable p; Move-Item @p -Destination 'C:/x'" % t,
+        # H3: pieces glued together.
+        "$p=@{LiteralPath=''+'%s'; Destination='C:/x'}; Move-Item @p" % t,
+        "$p=@{LiteralPath='%s'+''; Destination='C:/x'}; Move-Item @p" % t,
+        "$p=@{LiteralPath='%s' + ''; NewName='zz-old'}; Rename-Item @p" % t,
+        # M1: a splat whose name is not a plain one.
+        "$\u00e4=@{LiteralPath='%s'; Destination='C:/x'}; Move-Item @\u00e4" % t,
+        "$global:p=@{LiteralPath='%s'; Destination='C:/x'}; Move-Item @global:p" % t,
+        "$script:p=@{LiteralPath='%s'; NewName='zz-old'}; Rename-Item @script:p" % t,
+        # M4: parameters handed over by $PSDefaultParameterValues.
+        "$PSDefaultParameterValues=@{'Move-Item:LiteralPath'='%s'}; Move-Item -Destination 'C:/x'" % t,
+        "$PSDefaultParameterValues['Rename-Item:LiteralPath']='%s'; Rename-Item -NewName 'zz-old'" % t,
+        # M2: the mover runs in code the root command does not hold as text (decoded), with a decoy table outside.
+        "pwsh -EncodedCommand %s; $p=@{LiteralPath='C:/scratch/x'; Destination='C:/y'}"
+        % _enc("$p=@{LiteralPath='%s'; Destination='C:/x'}; Move-Item @p" % t),
+    ]
+
+
+BYPASSES = [c for t in PROTECTED for c in _bypasses(t)]
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", BYPASSES)
+def test_review_bypasses_are_refused(command, cwd):
+    """S-MOVE-ROOT; the install folder itself may be S-SAVE-STORE first (it holds the save store), as its literal
+    spelling is."""
+    v, ids = judge(command, cwd)
+    assert v.decision == "deny" and ids and ids[0] in ("S-MOVE-ROOT", "S-SAVE-STORE"), (v, ids)
+    if ids[0] == "S-SAVE-STORE":
+        assert "'%s'" % ROOT in command or "EncodedCommand" in command, (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [
+    # M2: a mover in a -c string another shell built: never read from the root's text; fails closed on it.
+    "pwsh -c '$p=@{LiteralPath=\"%s\"; Destination=\"C:/x\"}; Move-Item @p'" % DATA,
+    "p='@{LiteralPath=\"C:/scratch/x\"}'; pwsh -c \"\\$p=@{LiteralPath='%s'; Destination='C:/x'}; Move-Item @p\"" % DATA,
+])
+def test_a_splat_in_code_built_by_another_shell_fails_closed(command, cwd):
+    v, ids = judge(command, cwd, shell="bash")
+    assert v.decision == "deny" and ids and ids[0] == "S-MOVE-ROOT", (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [
+    "$d='C:/scratch/x'; set d '%s'; Move-Item -LiteralPath $d -Destination 'C:/x'" % DATA,
+    "$d='C:/scratch/x'; sv d '%s'; Move-Item -LiteralPath $d -Destination 'C:/x'" % DATA,
+    "$d='C:/scratch/x'; Write-Output '%s' | tee -Var d; Move-Item -LiteralPath $d -Destination 'C:/x'" % DATA,
+    "$d='C:/scratch/x'; Get-Item '%s' \u2013ov d; Move-Item -LiteralPath $d -Destination 'C:/x'" % DATA,
+    "$d='C:/scratch/x'; set d '%s'; Remove-Item -LiteralPath $d -Recurse" % DATA,
+    "$d='C:/scratch/x'; Write-Output '%s' | tee -Var d; Remove-Item $d -Recurse" % DATA,
+    "$d='C:/scratch/x'; $PSDefaultParameterValues=@{'Remove-Item:LiteralPath'='%s'}; Remove-Item $d" % DATA,
+])
+def test_scalar_writers_that_never_spell_the_variable_lift_no_refusal(command, cwd):
+    """H2, scalar half: the same writers must leave `$d` unresolved (the move source was read as its first literal)."""
+    v, ids = judge(command, cwd)
+    assert v.decision == "deny" and ids and ids[0].startswith(("S-MOVE-ROOT", "S-DEL-")), (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [
+    "$p=@{LiteralPath='C:/scratch/x'; Destination='C:/y'}; Move-Item @p",
+    "$p=@{LiteralPath='C:/scratch/x'; Destination='C:/y'};Move-Item @p",
+    "$p = @{LiteralPath='C:/scratch/x'; NewName='zz'}   \nRename-Item @p",
+    "pwsh -EncodedCommand %s" % _enc("$p=@{LiteralPath='C:/scratch/x'; Destination='C:/y'}; Move-Item @p"),
+])
+def test_ordinary_splats_and_scratch_stay_allowed(command, cwd):
+    v, ids = judge(command, cwd)
+    assert v.decision == "allow", (v, ids)
+
+
+def test_ps_splat_refuses_text_after_the_table_and_hidden_writers():
+    from skyguard import assign
+    for text in ("$p=@{Path='a'} + @{Path='b'}; Move-Item @p",
+                 "$p=@{Path='a'} | % { $_ }; Move-Item @p",
+                 "$p=@{Path='a'}.Clone(); Move-Item @p",
+                 "$p=@{Path='a'}; set p @{Path='b'}; Move-Item @p",
+                 "$p=@{Path='a'}; Get-Item b | Tee-Object -Variable p; Move-Item @p",
+                 "$p=@{Path='a'}; Get-Item b | tee -va p; Move-Item @p",
+                 "$p=@{Path='a'}; $h=@{OutVariable='p'}; Move-Item @p",
+                 "$p=@{Path='a'}; $h=@{'pv'='p'}; Move-Item @p",
+                 "$p=@{Path='a'}; Get-Item b \u2013ov p; Move-Item @p",
+                 "$p=@{Path='a'}; Get-Item b \u2015ErrorVariable p; Move-Item @p",
+                 "$p=@{Path='a'}; $PSDefaultParameterValues=@{}; Move-Item @p",
+                 "$p=@{Path='a'}; Import-LocalizedData -BindingVariable p; Move-Item @p",
+                 "$p=@{Path='a'}; Import-LocalizedData -BindingVar p; Move-Item @p"):
+        assert assign.ps_splat(text, "p") is None, text
+    assert assign.ps_splat("$p=@{Path='a'}   \nMove-Item @p", "p") == {"path": "a"}
+    assert assign.ps_splat("$p=@{Path='a'}", "p") == {"path": "a"}
+
+
+def test_ps_splat_refuses_a_curly_quote_inside_a_single_quoted_value():
+    """PowerShell ends a single-quoted string at a curly single quote: `'a\u2019+\u2018b'` is 'a' + 'b'."""
+    from skyguard import assign
+    assert assign.ps_splat("$p=@{Path='a\u2019+\u2018b'}; Move-Item @p", "p") is None
+    assert assign.ps_splat("$p=@{Path='ab'}; Move-Item @p", "p") == {"path": "ab"}
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_a_curly_quoted_glued_root_is_refused(cwd):
+    v, ids = judge("$p=@{LiteralPath='%s/Da\u2019+\u2018ta'; Destination='C:/x'}; Move-Item @p" % ROOT, cwd)
+    assert v.decision == "deny" and ids[0] == "S-MOVE-ROOT", (v, ids)
+
+
+# M3 (review of 54a1dae): -FilePath's alias `Path` (Out-File, Tee-Object) and -Name's alias `PSProperty`
+# (Set-ItemProperty) are read as the parameter, so the alias spelling is judged as the named one.
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("pair", [
+    ("Write-Output 1 | Out-File -FilePath '{d}/x.esp'", "Write-Output 1 | Out-File -Path '{d}/x.esp'"),
+    ("Write-Output 1 | Tee-Object -FilePath '{d}/x.esp'", "Write-Output 1 | Tee-Object -Path '{d}/x.esp'"),
+    ("Write-Output 1 | Out-File -FilePath '{d}/x.esp'", "Write-Output 1 | Out-File -PSPath '{d}/x.esp'"),
+    ("Set-ItemProperty -LiteralPath '{s}/a.ess' -Name IsReadOnly -Value $false",
+     "Set-ItemProperty -LiteralPath '{s}/a.ess' -PSProperty IsReadOnly -Value $false"),
+    ("Set-ItemProperty -LiteralPath '{d}/Skyrim.esm' -Name IsReadOnly -Value $false",
+     "Set-ItemProperty -LiteralPath '{d}/Skyrim.esm' -PSProperty IsReadOnly -Value $false"),
+])
+def test_filepath_and_name_aliases_are_read_as_their_parameter(pair, cwd):
+    named, aliased = (judge(c.format(d=DATA, s=CONFIG + "/Saves"), cwd) for c in pair)
+    assert (aliased[0].decision, aliased[1]) == (named[0].decision, named[1])
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_a_splatted_delete_with_a_name_that_is_not_plain_stays_refused(cwd):
+    """M1: `@\u00e4` is a splat (no file named `@\u00e4`), so its delete is unresolved, never a scratch file."""
+    v, ids = judge("$\u00e4=@{LiteralPath='%s'}; Remove-Item @\u00e4 -Recurse" % DATA, cwd)
+    assert v.decision == "deny" and ids[0].startswith("S-DEL-"), (v, ids)
+
+
+@pytest.mark.parametrize("make", ["''+'{n}'", "'{n}'+''"])
+def test_a_relative_glued_root_from_its_parent_is_move_root(make):
+    """H3: the word scan keeps a quoted name whole even after an empty `''` (a relative name with spaces in it)."""
+    parent, name = ROOT.rsplit("/", 1)
+    value = make.format(n=name)
+    v, ids = judge("$p=@{LiteralPath=%s; Destination='C:/x'}; Move-Item @p" % value, parent)
+    assert v.decision == "deny" and ids[0] in ("S-MOVE-ROOT", "S-SAVE-STORE"), (v, ids)

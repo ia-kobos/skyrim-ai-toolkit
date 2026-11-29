@@ -9,6 +9,11 @@
 - **The guard reads `-LP` and `-PSPath` as `-LiteralPath`.** These are PowerShell's own short names for it.
   `Move-Item -LP '<install>/Data' ...`, a rename and `Set-Content -LP` onto a plugin went through unrefused; they are
   now judged exactly like `-LiteralPath`.
+- **Splatted moves the guard cannot read are refused.** A hashtable that is joined with more text, written again
+  without its `$name` (`set p`, `tee -Var p`, `-ov p`), named with non-ASCII letters or a scope, built inside a
+  `-c` string or an encoded command, or combined with `$PSDefaultParameterValues` no longer lets a move or
+  rename of a protected folder through, including when the install path holds spaces. Out-File and Tee-Object
+  `-Path`, and Set-ItemProperty `-PSProperty`, are read as the parameters they stand for.
 
 - House Carl validates the final staged plugin with its full reader before publishing (#28).
   To author a Weather variant, forward an existing Weather record and edit it.

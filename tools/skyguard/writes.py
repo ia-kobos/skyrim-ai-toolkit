@@ -841,13 +841,56 @@ def is_protected_folder(abs_path: Optional[str], roots) -> bool:
 
 
 MOVE_PROGRAMS = frozenset(("mv", "move-item"))
-_TEXT_WORD = re.compile(r"""'((?:[^'\n]|''){1,4096})'|"([^"\n]{1,4096})"|([^\s;=@{}()|&,'"]{1,4096})""")
+# Review of 54a1dae (H3): an empty `''` must be a word of its own, or the scan reads every later quote inside out.
+_TEXT_WORD = re.compile(r"""'((?:[^'\n]|''){0,4096})'|"([^"\n]{0,4096})"|([^\s;=@{}()|&,'"]{1,4096})""")
 
 
 def splat_words(command: str) -> List[str]:
     """Every word of the command text, quoted strings unquoted: what a splat the parser could not read may hold, for
-    the fail-closed S-MOVE-ROOT. Linear: one finditer."""
+    the fail-closed S-MOVE-ROOT (a relative `Data` from the install, an ancestor of a root). Linear: one finditer."""
     return [a.replace("''", "'") if a else (b or c) for a, b, c in _TEXT_WORD.findall(command) if a or b or c]
+
+
+# Review H3: a protected root folder is found in the RAW text too, so a root whose path holds spaces, or a value glued
+# from pieces (`''+'<install>/Data'`, `'<install>/Da'+'ta'`), is not lost to word splitting. The text is read with `\`
+# as `/`, any case, and once more with each string concatenation (`'a' + 'b'`) joined.
+_QUOTES = "'\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e`"
+_TEXT_END = _QUOTES + " \t\r\n;|&)}+,"
+_CONCAT = re.compile("[" + _QUOTES + "][ \t]{0,64}\\+[ \t]{0,64}[" + _QUOTES + "]")
+
+
+def _ends(text: str, at: int) -> bool:
+    """text[at:] starts with the end of a path: nothing, a quote, a blank or a separator (trailing slashes skipped)."""
+    while at < len(text) and text[at] == "/":
+        at += 1
+    return at >= len(text) or text[at] in _TEXT_END
+
+
+def protected_in_text(command: str, roots) -> str:
+    """The basename of a protected root folder (is_protected_folder: a root or an ancestor of one with at least two
+    components, the install's Data, the settings folder's Saves) that the command text spells whole; "" if none."""
+    base = re.sub(r"/{2,}", "/", command.replace("\\", "/").lower())
+    for t in (base, _CONCAT.sub("", base)):
+        for kind, dirs in (("install", roots.install_dirs), ("config", roots.config_dirs)):
+            for d in dirs:
+                root = (d or "").lower().rstrip("/")
+                if not root:
+                    continue
+                comps = root.split("/")
+                child = "/data" if kind == "install" else "/saves"
+                wants = ["/".join(comps[:n]) for n in range(2, len(comps) + 1)] + [root + child]
+                for want in wants:
+                    start = 0
+                    while True:
+                        at = t.find(want, start)
+                        if at < 0:
+                            break
+                        start = at + 1
+                        if at and (t[at - 1].isalnum() or t[at - 1] in "./_-"):
+                            continue
+                        if _ends(t, at + len(want)):
+                            return posixpath.basename(want) or want
+    return ""
 
 
 def move_sources(e) -> List[str]:
@@ -965,9 +1008,11 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
     crlf: List[str] = []
     notes = {k: [] for k in ADVICE_ORDER}
 
+    unread = {id(x): src for x, src in getattr(parsed, "unread_splats", ())}
     for e in parsed.execs:
         # fix-unclear 4b: a target held in a same-command literal (`P=X.esp; echo x > "$P"`, `$p = ...; Set-Content
         # $p`) is judged as its literal -- the delete rules' own resolver (Exec.subst), argv and redirects alike.
+        splat_src = unread.get(id(e))
         e = substituted(e)
         sed_files = set(_sed_files(e.argv)) if e.program == "sed" else set()
         winpath = bool(sed_files) and any(sed_win_replacement(s) for s in _sed_scripts(e.argv))
@@ -1001,13 +1046,18 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
             if is_protected_folder(a, roots):
                 moved.append(posixpath.basename(a.rstrip("/")) or a)
         # Move splat fix (2026-11-29): a splat the parser could read is judged as its literal spelling (an exec of its
-        # own, shellparse.splat_execs). One it could not read fails closed: any word of the command that IS a
-        # protected folder is taken as what it moves (S-MOVE-ROOT however it is spelled).
-        if not shellparse.splat_execs(e, command)[1]:
-            for w in splat_words(command):
-                a = targets.resolve_operand(e, w, cwd, env)
-                if is_protected_folder(a, roots):
-                    moved.append(posixpath.basename(a.rstrip("/")) or a)
+        # own, shellparse.splat_execs). One it could not read (Parsed.unread_splats) fails closed: a protected folder
+        # the command text, or the code the mover came from, spells is taken as what it moves (S-MOVE-ROOT however it
+        # is spelled).
+        if splat_src is not None:
+            for text in dict.fromkeys((command, splat_src)):
+                hit = protected_in_text(text, roots)
+                if hit:
+                    moved.append(hit)
+                for w in splat_words(text):
+                    a = targets.resolve_operand(e, w, cwd, env)
+                    if is_protected_folder(a, roots):
+                        moved.append(posixpath.basename(a.rstrip("/")) or a)
         for dst, srcs in copy_targets(e):
             # The destination as written AND where it resolves (`cp a.ini x.ini` run inside Data/SKSE/Plugins).
             a_dst = targets.resolve_operand(e, dst, cwd, env)
