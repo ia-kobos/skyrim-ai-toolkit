@@ -276,6 +276,7 @@ def test_skyrim_entry_point_preserves_protections_in_opt_in_tier(setup, monkeypa
     entry = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(entry)
     monkeypatch.setattr(entry, 'tracked_files', lambda root:{entry._key(source/'oldest/script.py')})
+    monkeypatch.setattr(entry.certainty, 'source_reads_recorded', lambda folder: '')   # built after conftest's stub
     config_path = Path(cfg['root'])/'housekeep.json'
     config_path.write_text(json.dumps(dict(root=str(cfg['root']), backup_archive=cfg['backup_archive'])))
     assert entry.main(['--config',str(config_path),'backups','report']) == 0
@@ -310,7 +311,7 @@ def test_ordinary_names_are_not_saves(name):
 def test_a_source_on_a_drive_that_records_no_reads_is_kept_and_says_why(setup, monkeypatch):
     """Release review 4.3.1: with no read record the "recently read" veto passed everything; now nothing is archived."""
     source, cfg, _ = setup
-    monkeypatch.setattr(b, 'source_reads_recorded', lambda folder: False)
+    monkeypatch.setattr(b, 'source_reads_recorded', lambda folder: b.NO_READ_RECORD)
     doc = b.plan(cfg)
     assert not doc['actions']
     assert any(k['path'] == str(source) and 'does not record reads' in k['reason'] and 'disablelastaccess' in k['reason']
@@ -318,9 +319,54 @@ def test_a_source_on_a_drive_that_records_no_reads_is_kept_and_says_why(setup, m
 
 
 @pytest.mark.real_reads_probe
-def test_the_real_read_probe_answers_for_a_source(setup):
+def test_the_read_probe_runs_on_the_sources_own_drive_and_leaves_nothing(setup, monkeypatch):
+    """Release review 4.3.1: probing %TEMP%'s drive kept every source on another drive, blaming that drive."""
     source, _cfg, _ = setup
-    assert isinstance(b.source_reads_recorded(source), bool)
+    b._READS_RECORDED.clear()
+    import tempfile
+    monkeypatch.setattr(tempfile, 'gettempdir', lambda: 'Z:/not-the-sources-drive')
+    before = sorted(p.name for p in source.iterdir())
+    answer = b.source_reads_recorded(source)
+    assert answer in ('', b.NO_READ_RECORD), answer          # measured on the source's drive, never "could not"
+    assert sorted(p.name for p in source.iterdir()) == before
+
+
+@pytest.mark.real_reads_probe
+def test_a_network_source_is_never_probed_and_says_it_could_not_measure(monkeypatch, tmp_path):
+    b._READS_RECORDED.clear()
+    made = []
+    import tempfile
+    monkeypatch.setattr(tempfile, 'TemporaryDirectory', lambda **k: made.append(k) or (_ for _ in ()).throw(OSError()))
+    monkeypatch.setattr(Path, 'resolve', lambda self, strict=False: Path('//hub/share/backups'))
+    assert b.source_reads_recorded(tmp_path) == b.NO_READ_PROBE and not made
+
+
+def test_a_retry_after_a_failed_apply_is_not_refused_for_housekeeps_own_reads(setup):
+    """The zip reads each member without recording it, so a retry of the same plan is not "read since the plan"."""
+    source, cfg, recycler = setup
+    doc = b.plan(cfg)
+
+    def refuses(paths):
+        return {p: 'too big for the Recycle Bin' for p in paths}
+    b.apply(doc, cfg, refuses, b.digest(doc))                    # archived, then the recycle failed: retry
+    rows = b.apply(doc, cfg, recycler, b.digest(doc))
+    assert rows and all(r['recycled'] for r in rows)
+
+
+def test_where_housekeeps_reads_cannot_be_hidden_its_own_look_is_not_someone_elses(setup, monkeypatch):
+    """open_unrecorded falls back to an ordinary read (another owner's file, an ACL): the plan's own read must not
+    make apply refuse "read since the plan" for ever."""
+    source, cfg, recycler = setup
+    helper = b._reads_helper()
+    monkeypatch.setattr(helper, 'open_unrecorded', lambda path: open(path, 'rb'))
+    for d in source.iterdir():
+        for f in d.rglob('*'):
+            if f.is_file():
+                st = f.stat()
+                os.utime(f, ns=(st.st_mtime_ns - 10**9 * 3 * 86400, st.st_mtime_ns))  # old read: NTFS records the next
+    doc = b.plan(cfg)
+    rows = b.apply(doc, cfg, recycler, b.digest(doc))
+    assert rows and all(r['recycled'] for r in rows)
 
 
 def test_a_backup_read_after_the_plan_is_not_archived(setup):

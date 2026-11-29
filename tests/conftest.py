@@ -485,11 +485,20 @@ def _backup_sources_record_reads(request, monkeypatch):
     if request.node.get_closest_marker("real_reads_probe"):
         return
     import types
+
+    def planner(value):
+        return isinstance(value, types.ModuleType) and hasattr(value, "source_reads_recorded") \
+            and hasattr(value, "inventory")
+    seen = set()
     for name, module in list(sys.modules.items()):
-        if not (name.startswith("test_") or name in ("housekeep", "housekeep_daily")):
+        leaf = name.rsplit(".", 1)[-1]
+        if not (leaf.startswith("test_") or leaf in ("housekeep", "housekeep_daily")):
             continue
-        for value in list(vars(module).values()):
-            if isinstance(value, types.ModuleType) and hasattr(value, "source_reads_recorded") \
-                    and hasattr(value, "inventory"):
-                monkeypatch.setattr(value, "source_reads_recorded", lambda folder: True)
+        for value in [module, *vars(module).values()]:
+            if not isinstance(value, types.ModuleType):
+                continue
+            for candidate in [value, *vars(value).values()]:
+                if planner(candidate) and id(candidate) not in seen:
+                    seen.add(id(candidate))
+                    monkeypatch.setattr(candidate, "source_reads_recorded", lambda folder: "")
 

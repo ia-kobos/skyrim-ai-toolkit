@@ -142,10 +142,16 @@ def test_an_archive_whose_state_cannot_be_read_counts_as_still_there(setup, monk
         if str(path).endswith(".zip"):
             raise PermissionError("the network share dropped")
         return real(path, *a, **k)
-    monkeypatch.setattr(b.os, "lstat", flaky)
-    with pytest.raises(b.Refused):
-        b.prune(doc, cfg, b.digest(doc), recycler=lambda paths: {p: "share unavailable" for p in paths})
+
+    def share_drops(paths):                      # only from the recycle on: everything before ran normally
+        monkeypatch.setattr(b.os, "lstat", flaky)
+        return {p: "share unavailable" for p in paths}
+    with pytest.raises(b.Refused, match="failed/left in place"):
+        b.prune(doc, cfg, b.digest(doc), recycler=share_drops)
+    monkeypatch.setattr(b.os, "lstat", real)
     assert not _tombs(cfg)
+    dest = Path(cfg["backup_archive"]["destination"])
+    assert list((dest / "retired").glob("*.pending")), "an uncertain outcome keeps its recovery marker"
 
 
 def test_a_stale_partial_archive_is_explained(setup):  # noqa: F811
@@ -417,7 +423,26 @@ def test_an_interrupted_prune_leaves_the_vault_prunable_and_the_next_prune_final
     again = b.prune_plan(cfg)                           # never "vault verification incomplete"
     b.prune(again, cfg, b.digest(again), recycler=lambda paths: {p: None for p in paths})
     assert _tombs(cfg) == {i for o in doc["objects"] for i in o["record_ids"]}
-    assert not list((dest / "retired").glob("*.pending"))
+    assert all(r["state"] == "retired" and not r.get("pending") for r in b.review(cfg, budget=float("inf"))
+               if r["id"] in _tombs(cfg)), "an earlier run's marker is inert once its tombstone exists"
+
+
+def test_a_pending_record_whose_declaration_was_withdrawn_is_never_retired(setup):  # noqa: F811
+    cfg, rows = _two_objects(setup)
+    doc = _interrupted_prune(cfg)
+    cfg["backup_archive"]["obsolete"] = {}                # the user withdrew the declarations
+    rows = b.review(cfg, budget=float("inf"))
+    assert any(r["state"] == "failed" and "stale pending" in r["reason"] for r in rows), rows
+    assert not _tombs(cfg)
+
+
+def test_an_unreadable_pending_record_is_named_not_a_crash(setup):  # noqa: F811
+    cfg, rows = _two_objects(setup)
+    _interrupted_prune(cfg)
+    marker = next((Path(cfg["backup_archive"]["destination"]) / "retired").glob("*.pending"))
+    marker.write_text("", encoding="utf-8")              # a power loss after the replace
+    rows = b.review(cfg, budget=float("inf"))
+    assert any(r["state"] == "failed" and "unreadable" in r["reason"] and marker.name in r["reason"] for r in rows)
 
 
 def test_an_unreachable_vault_never_turns_a_pending_record_into_a_retirement(setup):  # noqa: F811

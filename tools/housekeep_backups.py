@@ -14,7 +14,9 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
+import tempfile
 import time
 import zipfile
 
@@ -230,6 +232,7 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
     rows = []
     newest = root.stat().st_mtime
     read = 0.0                          # file reads only: listing a directory is what this very walk does
+    seen = 0.0
     for dp, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
         for name in dirs + files:
             p = Path(dp) / name
@@ -255,22 +258,48 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
             after = p.stat()
             if (s.st_size, s.st_mtime_ns, s.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
                 raise Refused(f'backup changed while hashing: {p}')
+            seen = max(seen, after.st_atime)
             rows.append(dict(path=p.relative_to(root).as_posix(), bytes=s.st_size, sha256=sha))
     if not any(not r.get('directory') for r in rows):
         raise Refused('empty generation')
-    return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read)
+    # last_read: before this look (someone else's read). seen_read: after it. Where the volume records housekeep's own
+    # read anyway (the unrecorded open fell back), a later look compares its "before" with this "after", so housekeep
+    # never mistakes its own read for someone else's.
+    return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read, seen_read=seen)
 
 
 NO_READ_RECORD = ('this drive does not record reads, so a backup still in use cannot be told apart; nothing here is '
                   'archived (fsutil behavior query disablelastaccess shows the setting)')
-
-
+NO_READ_PROBE = ('whether this drive records reads could not be measured (a network drive, or no probe file could '
+                 'be made), so a backup still in use cannot be told apart; nothing here is archived')
 _READS_RECORDED = {}
 
 
 def source_reads_recorded(folder):
-    """Does this source's drive record reads? The archive helper's probe, cached per volume."""
-    return _reads_helper().reads_recorded(folder, _READS_RECORDED)
+    """'' when the source's own volume records reads, else the reason nothing there is archived. The probe runs on
+    that volume, in a hidden scratch folder made beside the source's generations (the planner skips dot-names) and
+    removed at once; it is cached per volume. A network drive is never probed."""
+    try:
+        root = Path(folder)
+        dev = root.stat().st_dev
+        if dev not in _READS_RECORDED:
+            _READS_RECORDED[dev] = NO_READ_PROBE
+            if str(root.resolve()).startswith(('\\\\', '//')):
+                return NO_READ_PROBE
+            if os.name == 'nt':
+                import ctypes
+                if ctypes.windll.kernel32.GetDriveTypeW(root.resolve().anchor) == 4:
+                    return NO_READ_PROBE
+            with tempfile.TemporaryDirectory(dir=root, prefix='.housekeep-read-probe-') as directory:
+                probe = Path(directory) / 'access-probe'
+                probe.write_bytes(b'.')
+                old = time.time() - 3 * DAY
+                os.utime(probe, (old, old))
+                probe.read_bytes()
+                _READS_RECORDED[dev] = '' if probe.stat().st_atime > old + 3600 else NO_READ_RECORD
+        return _READS_RECORDED[dev]
+    except OSError:
+        return NO_READ_PROBE
 
 
 def plan(cfg, protect=lambda p: '', now=None):
@@ -283,8 +312,9 @@ def plan(cfg, protect=lambda p: '', now=None):
             if not root.is_dir():
                 kept.append(dict(path=str(root), reason='source unavailable'))
                 continue
-            if not source_reads_recorded(root):
-                kept.append(dict(path=str(root), reason=NO_READ_RECORD))
+            why = source_reads_recorded(root)
+            if why:
+                kept.append(dict(path=str(root), reason=why))
                 continue
             candidates = []
             unselected[str(root)] = 0
@@ -314,7 +344,7 @@ def plan(cfg, protect=lambda p: '', now=None):
                 else:
                     actions.append(dict(path=str(p), source=str(root), purpose=source['reason'],
                         files=snap['files'], bytes=sum(f['bytes'] for f in snap['files']),
-                        object_id=digest(snap['files']), newest=newest, last_read=snap['last_read']))
+                        object_id=digest(snap['files']), newest=newest, last_read=snap['seen_read']))
     return dict(v=1, kind='cold-backup-archive', created=now, config_sha256=digest(c),
                 destination=c['destination'], actions=actions, kept=kept, local_reserves=reserves,
                 unselected_entries=unselected)
@@ -335,6 +365,17 @@ def verify_object(path, files, deadline=float('inf')):
                     h.update(block)
             if size != row['bytes'] or h.hexdigest() != row['sha256']:
                 raise Refused('archive member hash/size mismatch')
+
+
+def _zip_unrecorded(z, path, name):
+    """z.write without recording a read of the source, so a failed apply's retry is not refused for its own read."""
+    info = zipfile.ZipInfo.from_file(path, name)
+    if info.is_dir():
+        z.write(path, name)
+        return
+    info.compress_type = zipfile.ZIP_DEFLATED
+    with _reads_helper().open_unrecorded(path) as source, z.open(info, 'w', force_zip64=True) as target:
+        shutil.copyfileobj(source, target, 1024 * 1024)
 
 
 def write_json(path, value):
@@ -371,9 +412,12 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
             raise Refused('backup changed since plan')
         if 'last_read' not in a:
             raise Refused('plan predates the read check; plan again')
-        if current['last_read'] > a['last_read']:
+        # Compared with housekeep's own latest look (the plan's, then this apply's), never the clock.
+        if current['last_read'] > looked.get(a['path'], a['last_read']):
             raise Refused('backup read since the plan (someone may be using it); original retained')
+        looked[a['path']] = max(a['last_read'], current['seen_read'])
         return p
+    looked = {}
     # Refuse any already-stale member before the first archive or retirement.
     for a in doc['actions']:
         checked_source(a)
@@ -393,7 +437,7 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
             with stream:
                 with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
                     for row in a['files']:
-                        z.write(p / row['path'], row['path'])
+                        _zip_unrecorded(z, p / row['path'], row['path'])
             verify_object(partial, a['files'])
             if inventory(p, protect)['files'] != a['files']:
                 raise Refused('backup changed during archive; original retained')
@@ -461,10 +505,17 @@ def review(cfg, budget=None):
             pending = _pending_path(dest, record['id'])
             if pending.exists():
                 plain_path(pending)
-                marker = json.loads(pending.read_text(encoding='utf-8'))
+                try:
+                    marker = json.loads(pending.read_text(encoding='utf-8'))
+                except ValueError:
+                    raise Refused('pending retirement record unreadable: {} (an interrupted prune; read it and '
+                                  'move it aside once the archive is confirmed)'.format(pending))
                 if marker.get('archive_sha256') != record['archive_sha256']:
                     raise Refused('pending retirement record mismatch')
                 if _provably_gone(target):
+                    if c['obsolete'].get(record['id'], {}) != marker.get('obsolescence'):
+                        raise Refused('stale pending retirement record: its archive is gone, but the obsolete '
+                                      'declaration it was approved under changed; {} is kept for review'.format(pending))
                     rows.append(dict(id=record['id'], state='retired', pending=True,
                                      reason='an interrupted prune recycled it; the next prune writes its tombstone'))
                     continue
@@ -521,7 +572,6 @@ def prune(doc, cfg, approved_sha256, recycler=None):
             if not tomb.exists():
                 write_json(tomb, dict(json.loads(marker.read_text(encoding='utf-8')), retired_at=time.time(),
                                       finalized_after_interruption=True))
-            marker.unlink()
     removed = []
     for row in doc['objects']:
         p = plain_path(row['path'])
@@ -558,11 +608,16 @@ def prune(doc, cfg, approved_sha256, recycler=None):
         tomb = dest / 'retired' / (row['id'] + '.json')
         if not tomb.exists():
             write_json(tomb, dict(row, retired_at=time.time(), approved_plan_sha256=approved_sha256))
-    for row in doc['records']:            # this run's own markers: finalized above, or their archive is still there
-        try:
-            _pending_path(dest, row['id']).unlink()
-        except FileNotFoundError:
-            pass
+    for row in doc['records']:
+        # This run's own marker goes once it is redundant: its tombstone exists, or its archive is provably still in
+        # place. Anything uncertain keeps it: that is the case it exists for.
+        tomb = dest / 'retired' / (row['id'] + '.json')
+        archive = dest / 'objects' / (row['archive_stem'] + '.zip')
+        if tomb.exists() or _still_in_place(archive):
+            try:
+                _pending_path(dest, row['id']).unlink()
+            except FileNotFoundError:
+                pass
     if failures:
         raise Refused('backup recycling incomplete: {} recycled, {} failed/left in place: {}'.format(
             len(removed)-len(failures), len(failures), failures))
@@ -577,8 +632,18 @@ def _write_replacing(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + '.part')
-    part.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    with part.open('w', encoding='utf-8') as stream:
+        stream.write(json.dumps(value, indent=2) + '\n')
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(part, path)
+
+
+def _still_in_place(target):
+    try:
+        return stat.S_ISREG(os.lstat(target).st_mode)
+    except OSError:
+        return False
 
 
 def _provably_gone(target):
