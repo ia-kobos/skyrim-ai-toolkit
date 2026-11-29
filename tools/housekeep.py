@@ -56,7 +56,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import ExitStack
 from urllib.parse import unquote
 from pathlib import Path
 import importlib.util
@@ -2133,30 +2132,6 @@ def report(cfg) -> int:
     return 0
 
 
-FOREGROUND_WAIT = 2 * 3600     # seconds a command the user asked for waits for a background run to finish
-
-
-def foreground(cfg, operation):
-    """Run a command the user asked for. It never waits under the background caps (user, 2026-11-29: only background,
-    non-owner-directed work follows the CPU, memory and I/O limits) and is never refused because a background run holds
-    the worker lock: it waits for that run to finish, saying so, then runs at full speed."""
-    from modding_harness.locking import exclusive
-    lock = Path(cfg["root"]) / ".claude" / "diag" / "housekeep" / "background.lock"   # housekeep_budget.worker_slot's
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with ExitStack() as stack:
-        try:
-            stack.enter_context(exclusive(lock, wait=0))
-        except TimeoutError:
-            print("housekeep: a background run is active; waiting for it to finish (up to {} min)".format(
-                FOREGROUND_WAIT // 60), file=sys.stderr, flush=True)
-            try:
-                stack.enter_context(exclusive(lock, wait=FOREGROUND_WAIT))
-            except TimeoutError:
-                print("housekeep: the background run did not finish in time; nothing was done", file=sys.stderr)
-                return 1
-        return operation()
-
-
 def main(argv, *, cli=False) -> int:
     args = list(argv)
     cfg_path = None
@@ -2185,7 +2160,10 @@ def main(argv, *, cli=False) -> int:
                 add_bin_note(cfg, Path(args[0]))
             return code
         if cli and cmd not in ("announce", "version"):
-            return foreground(cfg, lambda: _run(cmd, args, cfg))
+            # A command the user asked for (user, 2026-11-29): it waits for a running background job, saying so,
+            # then runs at below-normal priority with no hard caps and no pacing.
+            from modding_harness.housekeep_budget import run as run_budgeted
+            return run_budgeted(cfg["root"], lambda: _run(cmd, args, cfg), directed=True)
         return _run(cmd, args, cfg)
     except Exception as e:                           # fail closed: a protection that cannot be evaluated refuses
         if not isinstance(e, (ProtectionUnavailable, OSError, ValueError, KeyError)) \
