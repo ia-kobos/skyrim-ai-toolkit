@@ -100,22 +100,22 @@ def test_apply_runs_with_the_kept_canary_and_the_new_policy(tmp_path, monkeypatc
     assert seen["kw"]["candidate_validator"] is not None
 
 
-@pytest.mark.parametrize("marker", [None, guarded_update.FAILED_MARKER, guarded_update.IN_FLIGHT])
-def test_a_failed_apply_exits_1(tmp_path, monkeypatch, marker):
+@pytest.mark.parametrize("verified", [True, False])
+def test_a_failed_apply_exits_1(tmp_path, monkeypatch, verified):
+    """`recovery_verified` is the core's (core issue #20): true only when the files were rolled back AND the
+    restored setup and old canary passed. The toolkit reports it as given."""
     root = install(tmp_path)
     (root / "tools" / "skyguard").mkdir(parents=True, exist_ok=True)
     (root / update_check.CANARY).write_bytes(b"# installed canary\n")
     bundle = tmp_path / "updates" / "bundle"
     bundle.mkdir(parents=True)
-    if marker:
-        (root / marker).parent.mkdir(parents=True, exist_ok=True)
-        (root / marker).write_text('{"v": 1}')
     monkeypatch.setattr(guarded_update, "apply_update",
-                        lambda *a, **k: guarded_update.Applied(False, "0" * 32, True, "rolled back\n"))
+                        lambda *a, **k: guarded_update.Applied(False, "0" * 32, True, "rolled back\n",
+                                                               recovery_verified=verified))
     status, out = harness(root, "update-apply", "--bundle", str(bundle), "--review-sha256", "a" * 64, "--quiescent",
                           monkeypatch=monkeypatch)
     assert status == 1 and out["ok"] is False and out["rolled_back"] is True
-    assert out["recovery_verified"] is (marker is None)
+    assert out["recovery_verified"] is verified
 
 
 def test_setup_keeps_reviewed_files_recoverable_after_a_candidate_canary_fails(game_dir, monkeypatch):
