@@ -841,6 +841,13 @@ def is_protected_folder(abs_path: Optional[str], roots) -> bool:
 
 
 MOVE_PROGRAMS = frozenset(("mv", "move-item"))
+_TEXT_WORD = re.compile(r"""'((?:[^'\n]|''){1,4096})'|"([^"\n]{1,4096})"|([^\s;=@{}()|&,'"]{1,4096})""")
+
+
+def splat_words(command: str) -> List[str]:
+    """Every word of the command text, quoted strings unquoted: what a splat the parser could not read may hold, for
+    the fail-closed S-MOVE-ROOT. Linear: one finditer."""
+    return [a.replace("''", "'") if a else (b or c) for a, b, c in _TEXT_WORD.findall(command) if a or b or c]
 
 
 def move_sources(e) -> List[str]:
@@ -993,6 +1000,14 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
             a = targets.resolve_operand(e, w, cwd, env)
             if is_protected_folder(a, roots):
                 moved.append(posixpath.basename(a.rstrip("/")) or a)
+        # Move splat fix (2026-11-29): a splat the parser could read is judged as its literal spelling (an exec of its
+        # own, shellparse.splat_execs). One it could not read fails closed: any word of the command that IS a
+        # protected folder is taken as what it moves (S-MOVE-ROOT however it is spelled).
+        if not shellparse.splat_execs(e, command)[1]:
+            for w in splat_words(command):
+                a = targets.resolve_operand(e, w, cwd, env)
+                if is_protected_folder(a, roots):
+                    moved.append(posixpath.basename(a.rstrip("/")) or a)
         for dst, srcs in copy_targets(e):
             # The destination as written AND where it resolves (`cp a.ini x.ini` run inside Data/SKSE/Plugins).
             a_dst = targets.resolve_operand(e, dst, cwd, env)

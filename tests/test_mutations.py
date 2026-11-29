@@ -9422,6 +9422,32 @@ _R431 = [
      'tests/test_housekeep.py::test_an_empty_or_odd_recycler_failure_never_reads_as_success', 'r431-recycle-empty-failure-named'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _R431]
+# Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
+_GMS = [
+    ('tools/skyguard/shellparse.py', '            out += splat_execs(e, command)[0]\n', '            out += []\n',
+     'tests/test_guard_move_splat.py::test_splat_move_of_an_install_subfolder_out_is_a_delete', 'gms-parser-emits-literal-spelling'),
+    ('tools/skyguard/shellparse.py', '        return ([m] if m is not None else []), True\n', '        return [], True\n',
+     'tests/test_guard_move_splat.py::test_splat_move_of_the_save_store_is_save_store', 'gms-splat-rename-is-its-move'),
+    ('tools/skyguard/shellparse.py', 'return [], False        # a key this reader does not bind', 'pass  #',
+     'tests/test_guard_move_splat.py::test_protected_root_move_or_rename_is_move_root', 'gms-unknown-key-fails-closed'),
+    ('tools/skyguard/shellparse.py', '        m = None if q else _SPLAT_WORD.fullmatch(w)\n', '        m = _SPLAT_WORD.fullmatch(w)\n',
+     'tests/test_guard_move_splat.py::test_a_quoted_at_word_is_a_file_name_not_a_splat', 'gms-quoted-at-word-is-no-splat'),
+    ('tools/skyguard/writes.py', '        if not shellparse.splat_execs(e, command)[1]:\n', '        if False:\n',
+     'tests/test_guard_move_splat.py::test_protected_root_move_or_rename_is_move_root', 'gms-unread-splat-fails-closed'),
+    ('tools/skyguard/assign.py', '    if len(uses) != 1:\n', '    if not uses:\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-name-mentioned-once'),
+    ('tools/skyguard/assign.py', '    if not name or poisoned(text, "powershell"):\n', '    if not name:\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-poison'),
+    ('tools/skyguard/assign.py', 'return None                                 # PowerShell refuses a duplicate key', 'pass  #',
+     'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-duplicate-key'),
+    ('tools/skyguard/assign.py', 'return None                             # a variable, an expression', 'return out  #',
+     'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-literal-values-only'),
+    ('tools/skyguard/assign.py', '            if any(ch in value for ch in "$`', '            if False and any(ch in value for ch in "$`',
+     'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-no-expansion-in-double-quotes'),
+    ('tools/skyguard/assign.py', '        if not _PS_HASH_SEP.match(text, i):\n', '        if False:\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-entry-separator'),
+]
+MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _GMS]
 _BS2 = [
     ('tools/skyguard/mcp_rules.py', '        for c in _absolute_candidates(text):', '        for c in [text]:',
      'tests/test_bodyslide_guard.py::test_an_outfit_studio_write_into_loaded_folders_is_refused', 'mesh-paths-inside-text'),

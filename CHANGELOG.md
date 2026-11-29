@@ -2,6 +2,11 @@
 
 ## v4.3.1 — unreleased
 
+- **The guard refuses a splatted move or rename of a protected folder.** `$p=@{LiteralPath='<install>/Data';
+  Destination='C:/x'}; Move-Item @p` (also `mv @p`, `move @p`, `Rename-Item @p`, `rni @p`, `ren @p`) moved Data, the
+  install, the settings folder or Saves away unrefused when run from inside the install. It is now refused like the
+  plain spelling, from anywhere. Moving or renaming one save stays free.
+
 - House Carl validates the final staged plugin with its full reader before publishing (#28).
   To author a Weather variant, forward an existing Weather record and edit it.
   The reader runs only when its hash matches the released build, and a candidate that changes while it is being

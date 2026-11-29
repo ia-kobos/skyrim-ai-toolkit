@@ -4,6 +4,7 @@ r"""assign: same-command LITERAL assignments, for operands written as a variable
     bash_value(raw)                    -> the literal value of a bash assignment's right-hand side, or None
     ps_assignment(segment)             -> (name, value) for `$name = 'literal'`, or None
     expand_word(raw, dialect, lookup)  -> the word with each $NAME / ${NAME} replaced, or None
+    ps_splat(text, name)               -> {key (lower case): literal} of `$name = @{...}` for `@name`, or None
     normalize(text)                    -> text with backslash-newline joined and every quote/backslash removed
     poisoned(text, dialect)            -> the poison class that turns ALL resolution in the command off, or ""
 
@@ -427,3 +428,76 @@ def expand_word(raw: str, dialect: str, lookup: Callable[[str], Optional[str]], 
     if dialect == "powershell":
         return _ps_word(raw, lookup)
     return None
+
+
+# ------------------------------------------------------------------------------------------------- splatting
+# Guard gap fix (move splat, 2026-11-29): `$p=@{LiteralPath='<install>/Data'; Destination='C:/x'}; Move-Item @p`
+# moves Data away, and targets._resolve rightly reads `@p` as no file. ps_splat reads the hashtable $p certainly
+# holds, so the move rules can judge the folder it names. CERTAIN only (else None, and the caller fails closed): the
+# text mentions `$name` exactly once, in the assignment (no second write, no `$p.Path = ...`, no `$p['Path']`, no
+# `$p.Add(...)`, no `foreach ($p in ...)`), nothing poisons resolution (Set-Variable, -OutVariable, `[ref]`, iex and
+# the rest of POLICY: the writes that need no `$name`), and every entry is `Key = 'literal'`,
+# `Key = "literal"` (no `$`, no backtick) or `Key = $true|$false|$null`, keys plain and unique.
+_PS_VAR_NAMED = r"\$\{?%s\}?(?![\w:])"
+_PS_HASH_OPEN = re.compile(r"[ \t]{0,64}=[ \t]{0,64}@\{")
+_PS_HASH_KEY = re.compile(r"[ \t\r\n;]*(?:(" + _IDENT + r")|'(" + _IDENT + r")'|\"(" + _IDENT + r")\")[ \t]{0,64}=(?!=)[ \t]{0,64}")
+_PS_HASH_CONST = re.compile(r"\$(?:true|false|null)(?![\w:])", re.IGNORECASE)
+_PS_HASH_END = re.compile(r"[ \t\r\n;]*\}")
+_PS_HASH_SEP = re.compile(r"[ \t]{0,64}[;\r\n}]")
+
+
+def ps_splat(text: str, name: str) -> Optional[Dict[str, str]]:
+    """{key (lower case): value} of the literal hashtable `$name = @{...}` the command certainly assigns, for a
+    PowerShell splat `@name`; None when that is not certain (see above). Linear: one pass over the hashtable."""
+    if not name or poisoned(text, "powershell"):
+        return None
+    uses = list(re.finditer(_PS_VAR_NAMED % re.escape(name), text, re.IGNORECASE))
+    if len(uses) != 1:
+        return None
+    m = _PS_HASH_OPEN.match(text, uses[0].end())
+    if not m:
+        return None
+    i, out = m.end(), {}
+    while True:
+        end = _PS_HASH_END.match(text, i)
+        if end:
+            return out
+        k = _PS_HASH_KEY.match(text, i)
+        if not k:
+            return None
+        key = (k.group(1) or k.group(2) or k.group(3)).lower()
+        if key in out:
+            return None                                 # PowerShell refuses a duplicate key: not one certain table
+        i = k.end()
+        c = text[i:i + 1]
+        if c == "'":
+            j, buf = i + 1, []
+            while True:
+                q = text.find("'", j)
+                if q < 0:
+                    return None
+                buf.append(text[j:q])
+                if text.startswith("''", q):
+                    buf.append("'")
+                    j = q + 2
+                    continue
+                break
+            value, i = "".join(buf), q + 1
+            if any(ch in value for ch in "‘’‚‛"):
+                return None
+        elif c == '"':
+            q = text.find('"', i + 1)
+            if q < 0:
+                return None
+            value = text[i + 1:q]
+            if any(ch in value for ch in "$`“”„"):
+                return None
+            i = q + 1
+        else:
+            const = _PS_HASH_CONST.match(text, i)
+            if not const:
+                return None                             # a variable, an expression, a nested table: not a literal
+            value, i = const.group().lower(), const.end()
+        out[key] = value
+        if not _PS_HASH_SEP.match(text, i):
+            return None                                 # `Key = 'a' Key2 = 'b'`: not one PowerShell table
