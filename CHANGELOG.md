@@ -18,10 +18,12 @@
 - **The detached-launch detector now lives in the shared core** (`tools/modding_harness/detached.py`), so the X4
   toolkit can use the same one. The guard refuses what 4.3 refused; `tools/skyguard/detached.py` keeps the toolkit's
   wiring, and the mutation twins now break the core copy.
-- Shared preservation core pinned to e984658 (public core master, PRs #18 and #21 to #26). The updater
+- Shared preservation core pinned to 0429172 (public core master, PRs #18 and #21 to #27). The updater
   preserves Unix execute bits from verified release ZIPs, and refuses a release ZIP holding a file name that the
   ZIP reader or Windows would change while unpacking it. Each Recycle Bin move runs in a hidden worker with a time
   limit (120 s), and a stalled one is stopped and reported, never deleted; paths given in 8.3 short form recycle.
+  An item counts as recycled only when the Bin's own record of it names it; a name Windows would change (a
+  part ending in a dot or a space) is left in place.
 - Housekeep recycles one item at a time through the Windows shell and checks where each item landed. It no longer
   asks for the Recycle Bin's size and item count first: a full bin empties its oldest items, as Windows always does.
   One housekeep worker runs per install. Only background work (the session sweep and the daily run) runs under the
