@@ -6,6 +6,9 @@
   Destination='C:/x'}; Move-Item @p` (also `mv @p`, `move @p`, `Rename-Item @p`, `rni @p`, `ren @p`) moved Data, the
   install, the settings folder or Saves away unrefused when run from inside the install. It is now refused like the
   plain spelling, from anywhere. Moving or renaming one save stays free.
+- **The guard reads `-LP` and `-PSPath` as `-LiteralPath`.** These are PowerShell's own short names for it.
+  `Move-Item -LP '<install>/Data' ...`, a rename and `Set-Content -LP` onto a plugin went through unrefused; they are
+  now judged exactly like `-LiteralPath`.
 
 - House Carl validates the final staged plugin with its full reader before publishing (#28).
   To author a Weather variant, forward an existing Weather record and edit it.

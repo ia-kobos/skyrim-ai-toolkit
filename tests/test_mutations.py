@@ -9447,6 +9447,14 @@ _GMS = [
     ('tools/skyguard/assign.py', '        if not _PS_HASH_SEP.match(text, i):\n', '        if False:\n',
      'tests/test_guard_move_splat.py::test_ps_splat_reads_only_a_certain_literal_table', 'gms-splat-entry-separator'),
 ]
+_GMS += [
+    ('tools/skyguard/shellparse.py', 'PS_PARAM_ALIASES = {"literalpath": ("lp", "pspath")}', 'PS_PARAM_ALIASES = {"literalpath": ()}',
+     'tests/test_guard_move_splat.py::test_literal_path_alias_move_or_rename_of_a_root_is_move_root', 'gms-literalpath-aliases'),
+    ('tools/skyguard/shellparse.py', '            if _names_param(key, want):\n', '            if key and want.startswith(key):\n',
+     'tests/test_guard_move_splat.py::test_literal_path_alias_is_judged_as_literal_path', 'gms-alias-read-as-its-parameter'),
+    ('tools/skyguard/shellparse.py', '        return any(_names_param(key, n) for key in named for n in names)\n', '        return any(key and n.startswith(key) for key in named for n in names)\n',
+     'tests/test_guard_move_splat.py::test_literal_path_alias_move_or_rename_of_a_root_is_move_root', 'gms-alias-fills-its-position'),
+]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _GMS]
 _BS2 = [
     ('tools/skyguard/mcp_rules.py', '        for c in _absolute_candidates(text):', '        for c in [text]:',

@@ -168,3 +168,73 @@ def test_the_literal_spelling_follows_the_splatted_exec():
     command = "$p=@{LiteralPath='%s/Data'; Destination='C:/x'; Force=$true}; Move-Item @p" % ROOT
     execs = [e.argv for e in shellparse.parse(command, "powershell").execs if e.program == "move-item"]
     assert execs == [("@p",), ("-LiteralPath", ROOT + "/Data", "-Destination", "C:/x")]
+
+
+# Alias gap (2026-11-29): `-LP` and `-PSPath` (and a prefix such as `-PSP`) are PowerShell's own aliases of
+# -LiteralPath. shellparse.ps_param honours them, so every rule reads them as it reads -LiteralPath.
+ALIASES = ("-LP", "-PSPath", "-PSP", "-lp")
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("alias", ALIASES)
+@pytest.mark.parametrize("target", PROTECTED)
+@pytest.mark.parametrize("shape", [
+    "Move-Item {a} '{t}' -Destination 'C:/elsewhere'",
+    "Move-Item {a} '{t}' 'C:/elsewhere'",
+    "mv {a} '{t}' -Destination 'C:/elsewhere'",
+    "Rename-Item {a} '{t}' -NewName 'zz-old'",
+    "rni {a} '{t}' 'zz-old'",
+    "ren {a} '{t}' -NewName 'zz-old'",
+])
+def test_literal_path_alias_move_or_rename_of_a_root_is_move_root(shape, target, alias, cwd):
+    v, ids = judge(shape.format(a=alias, t=target), cwd)
+    want = ("S-MOVE-ROOT", "S-SAVE-STORE") if target == ROOT else ("S-MOVE-ROOT",)
+    assert v.decision == "deny" and ids and ids[0] in want, (v, ids)
+
+
+PARITY = [
+    "Move-Item {a} '{t}' -Destination 'C:/elsewhere'",
+    "Rename-Item {a} '{t}' -NewName 'zz-old'",
+    "rni {a} '{t}' 'zz-old'",
+    "Copy-Item {a} 'C:/scratch/a.esp' -Destination '{t}'",
+    "Copy-Item {a} 'C:/scratch/Skyrim.ini' -Destination '{t}/Skyrim.ini'",
+    "Copy-Item {a} '{t}' -Destination 'C:/elsewhere' -Recurse",
+    "Remove-Item {a} '{t}' -Recurse",
+    "Set-Content {a} '{t}/x.esp' -Value 1",
+    "Get-ChildItem {a} '{t}' | Remove-Item -Recurse",
+]
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("alias", ALIASES)
+@pytest.mark.parametrize("target", PROTECTED + (CONFIG + "/Saves/a.ess", "C:/scratch/x"))
+@pytest.mark.parametrize("shape", PARITY)
+def test_literal_path_alias_is_judged_as_literal_path(shape, target, alias, cwd):
+    """Same decision and same rules as the -LiteralPath spelling: move, rename, copy onto, delete, write."""
+    literal = judge(shape.format(a="-LiteralPath", t=target), cwd)
+    aliased = judge(shape.format(a=alias, t=target), cwd)
+    assert (aliased[0].decision, aliased[1]) == (literal[0].decision, literal[1])
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("alias", ALIASES)
+@pytest.mark.parametrize("command", [
+    "Move-Item {a} 'C:/scratch/x' -Destination 'C:/elsewhere'",
+    "Rename-Item {a} 'C:/scratch/x' -NewName 'zz-old'",
+    "rni {a} 'C:/scratch/x' 'zz-old'",
+    "Copy-Item {a} 'C:/scratch/x' -Destination 'C:/elsewhere'",
+    "Move-Item {a} '%s/Saves/a.ess' -Destination 'C:/elsewhere'" % CONFIG,
+    "Rename-Item {a} '%s/Saves/a.ess' -NewName 'b.ess'" % CONFIG,
+])
+def test_literal_path_alias_on_scratch_or_one_save_stays_allowed(command, alias, cwd):
+    v, ids = judge(command.format(a=alias), cwd)
+    assert v.decision == "allow", (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("key", ["LP", "PSPath", "lp"])
+@pytest.mark.parametrize("target", PROTECTED)
+def test_splat_alias_keys_name_the_literal_path(key, target, cwd):
+    v, ids = judge("$p=@{%s='%s'; Destination='C:/elsewhere'}; Move-Item @p" % (key, target), cwd)
+    want = ("S-MOVE-ROOT", "S-SAVE-STORE") if target == ROOT else ("S-MOVE-ROOT",)
+    assert v.decision == "deny" and ids[0] in want, (v, ids)

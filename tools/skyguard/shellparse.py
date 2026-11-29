@@ -269,6 +269,19 @@ PS_SWITCHES = ("recurse", "force", "whatif", "confirm", "verbose", "debug", "pas
                "readonly", "system", "followsymlink", "usetransaction", "asstring", "asbytestream")
 
 
+# Alias gap fix (2026-11-29): PowerShell's own parameter aliases. `-LP` and `-PSPath` are -LiteralPath on Move-Item,
+# Copy-Item, Rename-Item, Remove-Item, Get-ChildItem and the *-Content / *-Item cmdlets; `Move-Item -LP <install>/Data`
+# was read as naming no path and so moved Data away unrefused. Every rule reads parameters through ps_param, so the
+# aliases are honoured here, once. A prefix of an alias counts too (`-PSP`): reading one more word as a path only ever
+# refuses more.
+PS_PARAM_ALIASES = {"literalpath": ("lp", "pspath")}
+
+
+def _names_param(key: str, name: str) -> bool:
+    """The typed parameter `-key` (lower case, no dash) names parameter `name`: a prefix of it or of an alias."""
+    return bool(key) and (name.startswith(key) or any(a.startswith(key) for a in PS_PARAM_ALIASES.get(name, ())))
+
+
 def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[str, ...] = (),
              before: Tuple[Tuple[str, ...], ...] = ()) -> Tuple[str, ...]:
     """Values of PowerShell parameter `name` in `ex.argv`: `-Name v`, `-Na v` (any prefix), `-Name:v`; plus the
@@ -297,7 +310,7 @@ def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[st
             key, _, attached = w[1:].partition(":")
             key = key.lower()
             named.append(key)
-            if key and want.startswith(key):
+            if _names_param(key, want):
                 if attached:
                     out.append(attached)
                 elif k + 1 < len(argv):
@@ -313,7 +326,7 @@ def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[st
         pos.append(items)
         k += 1
     def by_name(names):
-        return any(key and n.startswith(key) for key in named for n in names)
+        return any(_names_param(key, n) for key in named for n in names)
 
     if position is not None and not (slot and by_name((want,) + slot)):
         position -= sum(1 for names in before if by_name(names))
