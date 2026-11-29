@@ -11,6 +11,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import stat
 import time
@@ -20,6 +21,16 @@ DAY = 86400
 DEFAULTS = dict(enabled=False, destination="", sources=[], min_age_days=30,
                 keep_local=2, review_days=30, review_seconds=15, obsolete={})
 INTERMEDIATES = {'.obj', '.pch', '.ilk', '.iobj', '.ipdb', '.idb', '.tlog', '.pyc'}
+
+# X4's own save names: the policy's Forever class is "saves and every copy", and a copy is usually not under save/.
+SAVE_NAME = re.compile(r"^(?:save_\d+|quicksave|autosave_\d+)\.xml(?:\.gz)?(?:\.[^/]+)?$")  # a .bak/.tmp copy too
+
+
+def _is_save_path(low):
+    """A save, or a copy of one with a further suffix (Save3.ess.bak, failed-checkpoint.ess.tmp): as the archive helper."""
+    name = low.rsplit('/', 1)[-1]
+    return (low.endswith(('.ess', '.skse')) or '.ess.' in name or '.skse.' in name or '/egosoft/x4/' in low
+            or ('/save/' in low and low.endswith(('.xml', '.xml.gz'))) or bool(SAVE_NAME.match(name)))
 
 
 class Refused(ValueError):
@@ -121,7 +132,7 @@ def snapshot_signature(folder, hasher):
 def rolling_protection(path, guard):
     p = Path(path)
     low = p.as_posix().lower()
-    if low.endswith(('.ess', '.skse')) or '/egosoft/x4/' in low or ('/save/' in low and low.endswith(('.xml', '.xml.gz'))):
+    if _is_save_path(low):
         return 'save/profile'
     key = os.path.normcase(os.path.abspath(p))
     if key in guard.tracked or key in guard.links:
@@ -223,7 +234,7 @@ def inventory(folder, protect=lambda p: '', hasher=file_hash):
                                  sha256=hashlib.sha256(b'').hexdigest(), directory=True))
                 continue
             low = p.as_posix().lower()
-            if low.endswith(('.ess', '.skse')) or ('/save/' in low and low.endswith(('.xml', '.xml.gz'))) or '/egosoft/x4/' in low:
+            if _is_save_path(low):
                 raise Refused('save/profile data needs its separate save policy')
             if not stat.S_ISREG(s.st_mode):
                 raise Refused('non-regular backup member')

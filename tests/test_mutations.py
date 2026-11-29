@@ -9366,6 +9366,12 @@ _R431 = [
     ('tools/housekeep_archive.py', '                            beside[i.filename] = side\n                            continue\n',
      '                            pass\n',
      'tests/test_housekeep_archive.py::ArchiveFolder::test_a_changed_kept_file_does_not_block_the_restore', 'r431-archive-kept-file-restored-beside'),
+    ('tools/housekeep_backups.py', " or '.ess.' in name or '.skse.' in name",
+     '',
+     'tests/test_housekeep_backups.py::test_a_save_copy_with_another_suffix_is_kept_like_the_archive_helper_keeps_it[Save3.ess.bak]', 'r431-backups-ess-copy-is-a-save'),
+    ('tools/housekeep_backups.py', ' or bool(SAVE_NAME.match(name)))',
+     ')',
+     'tests/test_housekeep_backups.py::test_a_save_copy_with_another_suffix_is_kept_like_the_archive_helper_keeps_it[save_001.xml.gz.bak]', 'r431-backups-x4-save-name'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _R431]
 _BS2 = [

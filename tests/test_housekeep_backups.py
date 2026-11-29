@@ -282,3 +282,25 @@ def test_skyrim_entry_point_preserves_protections_in_opt_in_tier(setup, monkeypa
     report = json.loads(capsys.readouterr().out)['plan']
     assert any('tracked' in r['reason'] for r in report['kept'])
     assert not any(r['path'] == str(source/'oldest') for r in report['actions'])
+
+
+@pytest.mark.parametrize('name', ['Save3.ess.bak', 'failed-checkpoint.ess.tmp', 'Save3.skse.old', 'save_001.xml.gz.bak',
+                                  'quicksave.xml'])
+def test_a_save_copy_with_another_suffix_is_kept_like_the_archive_helper_keeps_it(setup, name):
+    """Release review 4.3.1: the archive helper treats these as saves; the backup helper must agree, or one of them
+    retires what the other protects."""
+    source, cfg, _ = setup
+    p = source/'oldest'
+    (p/name).write_bytes(b'a save copy')
+    stamp = time.time() - 80*b.DAY                    # as old as the rest of the generation: only the save keeps it
+    os.utime(p/name, (stamp, stamp))
+    os.utime(p, (stamp, stamp))
+    doc = b.plan(cfg, lambda _: '')
+    assert not any(a['path'] == str(p) for a in doc['actions'])
+    assert any(k['path'] == str(p) and 'save/profile' in k['reason'] for k in doc['kept']), doc['kept']
+    assert (p/name).read_bytes() == b'a save copy'
+
+
+@pytest.mark.parametrize('name', ['notes.essay.txt', 'skse.log', 'savegame.txt'])
+def test_ordinary_names_are_not_saves(name):
+    assert not b._is_save_path('c:/x/out/' + name)
