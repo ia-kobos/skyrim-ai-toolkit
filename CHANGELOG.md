@@ -25,6 +25,13 @@
   asks for the Recycle Bin's size and item count first: a full bin empties its oldest items, as Windows always does.
   One housekeep worker runs per install. Only background work (the session sweep and the daily run) runs under the
   CPU, memory and I/O limits; a command you ask for waits for a running background job, says so, and runs unlimited.
+- The session-start note warns again when the Recycle Bin passes `recycle_bin_warn_gib` (10 GiB; 0 turns it off).
+  Windows' total can take minutes with a large Bin, so it is asked at most once a day, its answer or failure is
+  cached, and it runs after the background sweep has finished, never while a command you asked for waits.
+- The backup helper is the X4 toolkit's copy again, byte for byte. That brings: hashing that leaves a file's read time
+  alone; protected globs that are not hidden behind "backup folder"; a refused apply that reports what it already
+  finished; and a prune that keeps the restore receipts of every archive still on disk or not readable, and retires
+  the ones the Bin took even when the recycle call reported an error.
 - Housekeeping (the archive helper shared with the X4 toolkit): a stray X4 save is recognised by its name too, never
   archived; small top-level `.json`, `.jsonl` and `.log` evidence stays local beside `ARCHIVED.md` (still in the
   zip); housekeeping's content hash no longer records a read of the file it hashes, so that look never holds a

@@ -9,10 +9,11 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
-import re
 from pathlib import Path, PurePosixPath
+import re
 import stat
 import time
 import zipfile
@@ -21,7 +22,6 @@ DAY = 86400
 DEFAULTS = dict(enabled=False, destination="", sources=[], min_age_days=30,
                 keep_local=2, review_days=30, review_seconds=15, obsolete={})
 INTERMEDIATES = {'.obj', '.pch', '.ilk', '.iobj', '.ipdb', '.idb', '.tlog', '.pyc'}
-
 # X4's own save names: the policy's Forever class is "saves and every copy", and a copy is usually not under save/.
 SAVE_NAME = re.compile(r"^(?:save_\d+|quicksave|autosave_\d+)\.xml(?:\.gz)?(?:\.[^/]+)?$")  # a .bak/.tmp copy too
 
@@ -67,18 +67,27 @@ def content_hash(path):
     return h.hexdigest()
 
 
+_READS_HELPER = None
+
+
+def _reads_helper():
+    """The archive helper, for its unrecorded read; loaded once a process, since a sweep hashes many thousands of files."""
+    global _READS_HELPER
+    if _READS_HELPER is None:
+        spec = importlib.util.spec_from_file_location('housekeep_archive_reads', Path(__file__).with_name('housekeep_archive.py'))
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        _READS_HELPER = helper
+    return _READS_HELPER
+
+
 def _local_sha256(path):
-    """As ordinary housekeep's blake: its own proof read is not user activity."""
-    p = Path(path)
-    before = p.stat()
-    result = file_hash(p)
-    after = p.stat()
-    if (before.st_size, before.st_mtime_ns, before.st_ino) == (after.st_size, after.st_mtime_ns, after.st_ino):
-        try:
-            os.utime(p, ns=(before.st_atime_ns, after.st_mtime_ns))
-        except OSError:
-            pass  # Conservative: a read veto may remain; never fake idleness.
-    return result
+    """As ordinary housekeep's blake: its own proof read is not user activity, and no timestamp is written to say so."""
+    h = hashlib.sha256()
+    with _reads_helper().open_unrecorded(path) as stream:
+        while block := stream.read(1024 * 1024):
+            h.update(block)
+    return h.hexdigest()
 
 
 def obsolete_reason(path, cfg, expected_hash=None):
@@ -140,7 +149,10 @@ def rolling_protection(path, guard):
     if p.name.lower() in {'audit_log.txt', 'guards-off.log', '.housekeep-keep'} or any(n.lower().startswith('known-good-') for n in p.parts):
         return 'baseline/audit evidence'
     why = guard.why_protected(p)
-    return '' if why == 'backup folder' else why
+    if why != 'backup folder':
+        return why
+    # why_protected stops at its first reason, so "backup folder" can hide an operator's own glob behind it.
+    return 'protected_globs' if any(fnmatch.fnmatch(low, g) for g in guard.globs) else ''
 
 
 def snapshot_refusal(action, cfg, guard, hasher):
@@ -211,12 +223,13 @@ def settings(cfg):
     return out
 
 
-def inventory(folder, protect=lambda p: '', hasher=file_hash):
-    """Whole directory generation; no silent exclusions from a backup."""
+def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
+    """Whole directory generation; no silent exclusions from a backup. Its own proof read leaves the read time alone,
+    or a plan would veto its own next run ('generation recently read')."""
     root = plain_path(folder)
     rows = []
     newest = root.stat().st_mtime
-    read = root.stat().st_atime
+    read = 0.0                          # file reads only: listing a directory is what this very walk does
     for dp, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
         for name in dirs + files:
             p = Path(dp) / name
@@ -228,7 +241,6 @@ def inventory(folder, protect=lambda p: '', hasher=file_hash):
                 raise Refused(f'protected generation: {why}: {p}')
             s = p.stat()
             newest = max(newest, s.st_mtime)
-            read = max(read, s.st_atime)
             if stat.S_ISDIR(s.st_mode):
                 rows.append(dict(path=p.relative_to(root).as_posix()+'/', bytes=0,
                                  sha256=hashlib.sha256(b'').hexdigest(), directory=True))
@@ -238,6 +250,7 @@ def inventory(folder, protect=lambda p: '', hasher=file_hash):
                 raise Refused('save/profile data needs its separate save policy')
             if not stat.S_ISREG(s.st_mode):
                 raise Refused('non-regular backup member')
+            read = max(read, s.st_atime)
             sha = hasher(p)
             after = p.stat()
             if (s.st_size, s.st_mtime_ns, s.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
@@ -317,12 +330,14 @@ def write_json(path, value):
         stream.write('\n')
 
 
-def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: ''):
+def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None):
+    """Rows are appended to `result` as each generation finishes, so a caller can
+    still report what was already recycled when a later generation refuses."""
     c = settings(cfg)
     if not c['enabled'] or digest(doc) != approved_sha256 or doc.get('config_sha256') != digest(c) or doc.get('kind') != 'cold-backup-archive':
         raise Refused('exact plan/config approval mismatch')
     dest = plain_path(c['destination'])
-    result = []
+    result = [] if result is None else result
     for source in {a['source'] for a in doc['actions']}:
         reserve = doc.get('local_reserves', {}).get(source, [])
         if len(reserve) < c['keep_local']:
@@ -448,7 +463,7 @@ def prune_plan(cfg):
     rows = review(cfg, budget=float('inf'))
     if any(r['state'] in {'failed', 'unavailable', 'deferred'} for r in rows):
         raise Refused('vault verification incomplete; no deletion plan')
-    retire = [r for r in rows if r['state'] == 'review deletion']
+    retire = [dict(r, archive_stem=Path(r['archive']).stem) for r in rows if r['state'] == 'review deletion']
     by_object = {}
     for path in (Path(c['destination']) / 'records').glob('*.json'):
         rec = json.loads(path.read_text(encoding='utf-8'))
@@ -480,22 +495,39 @@ def prune(doc, cfg, approved_sha256, recycler=None):
         results = recycler(removed)
         failures = {p:results.get(p, 'no recycler result') for p in removed
                     if results.get(p, 'no recycler result') is not None}
-        if failures:
-            # Never invalidate restore receipts for an archive the recycler refused. Those it DID take are gone, and a
-            # record with neither its archive nor a tombstone fails review and blocks every later prune of the vault.
-            gone = {rid for row in doc['objects'] if str(plain_path(row['path'])) not in failures for rid in row['record_ids']}
-            _retire(doc, dest, approved_sha256, gone)
-            raise Refused('backup recycling incomplete: {} recycled, {} failed/left in place: {}'.format(
-                len(removed)-len(failures), len(failures), failures))
-    _retire(doc, dest, approved_sha256)
+    else:
+        failures = {}
+    # Tombstone what actually went, before reporting what did not. An archive already in the Bin with no tombstone reads
+    # as a failed checksum for ever, and its "vault verification incomplete" then blocks every later prune plan.
+    # Never invalidate restore receipts for an archive the recycler refused.
+    # What the recycler reported but is really gone (its call failed after the move) counts as gone: only bytes still on
+    # disk may hold a tombstone back. A path that cannot be checked (a share that dropped) counts as still there, and so
+    # does one the recycler called recycled that is still on disk.
+    for p in removed:
+        if p not in failures and _present(p):
+            failures[p] = 'reported recycled but still present'
+    refused = {Path(p).stem for p in failures if _present(p)}
+    for row in doc['records']:
+        if row['archive_stem'] in refused:
+            continue
+        tomb = dest / 'retired' / (row['id'] + '.json')
+        if not tomb.exists():
+            write_json(tomb, dict(row, retired_at=time.time(), approved_plan_sha256=approved_sha256))
+    if failures:
+        raise Refused('backup recycling incomplete: {} recycled, {} failed/left in place: {}'.format(
+            len(removed)-len(failures), len(failures), failures))
     return removed
 
 
-def _retire(doc, dest, approved_sha256, only=None):
-    for row in doc['records']:
-        tomb = dest / 'retired' / (row['id'] + '.json')
-        if (only is None or row['id'] in only) and not tomb.exists():
-            write_json(tomb, dict(row, retired_at=time.time(), approved_plan_sha256=approved_sha256))
+def _present(path):
+    """Still on disk, or impossible to tell. Only "not found" is gone: os.path.lexists is False on any error."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def restore(receipt, destination):
@@ -531,6 +563,101 @@ def restore(receipt, destination):
                 while block := stream.read(1024 * 1024):
                     out.write(block)
     return str(dest)
+
+
+def _recycle_bin_info_type(pointer_bytes):
+    import ctypes
+    if pointer_bytes not in (4, 8):
+        raise ValueError('unsupported Windows pointer width')
+    class Info(ctypes.Structure):
+        _pack_ = 1
+        # shellapi.h packs x86 only. x64 has four padding bytes after DWORD.
+        _fields_ = [('cbSize', ctypes.c_uint32)] + (
+            [('_padding', ctypes.c_uint32)] if pointer_bytes == 8 else []) + [
+            ('bytes', ctypes.c_int64), ('items', ctypes.c_int64)]
+    return Info
+
+
+def recycle_bin_usage(*, shell32=None):
+    """Read-only Windows aggregate; unavailable is never reported as an empty bin.
+
+    SHQUERYRBINFO is 20 bytes on x86, 24 on x64 (shellapi.h's !_WIN64 packing).
+    https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shqueryrecyclebinw
+    """
+    import ctypes
+    if shell32 is None:
+        if os.name != 'nt':
+            return None
+        if (os.environ.get('PYTEST_CURRENT_TEST') or os.environ.get('HARNESS_FIXTURE_ROOT'))                 and not os.environ.get('HOUSEKEEP_REAL_BIN_IN_TESTS'):
+            # No test reaches the real Bin (Windows' total reads every Bin record: minutes with a large Bin). Said, not
+            # silent: the note reports it, so a real run that inherited a test marker shows why it has no answer.
+            raise OSError('Recycle Bin not queried: test environment (PYTEST_CURRENT_TEST/HARNESS_FIXTURE_ROOT set)')
+        shell32 = ctypes.WinDLL('shell32', use_last_error=True)
+    Info = _recycle_bin_info_type(ctypes.sizeof(ctypes.c_void_p))
+    info = Info()
+    info.cbSize = ctypes.sizeof(info)
+    query = shell32.SHQueryRecycleBinW
+    query.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(Info)]
+    query.restype = ctypes.c_int32
+    result = query(None, ctypes.byref(info))
+    if result != 0:
+        raise OSError('SHQueryRecycleBinW failed: HRESULT 0x{:08x}'.format(result & 0xffffffff))
+    if info.bytes < 0 or info.items < 0:
+        raise OSError('Recycle Bin returned invalid size/item count')
+    return dict(bytes=info.bytes, items=info.items)
+
+
+RECYCLE_BIN_CHECK_SECONDS = 24 * 3600
+
+
+def recycle_bin_note(cfg, *, query=None, now=None):
+    """The session-start warning when the Recycle Bin is large (the user's rule: it is emptied deliberately).
+
+    Windows computes the total by reading the Bin's own records, which costs a lot with tens of thousands of items, so
+    the query runs at most once every 24 hours (user ruling 2026-11-29) and its answer, or its failure, is cached in
+    .claude/diag/housekeep/recycle-bin.json. Housekeep never lists or opens the Bin's contents. Every finding is
+    reported: a cache that cannot be written never hides the size or the failure."""
+    threshold = cfg.get('recycle_bin_warn_gib', 10)
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or threshold < 0:
+        return 'Recycle Bin warning off: recycle_bin_warn_gib must be a number >= 0, not {!r}'.format(threshold)
+    if not threshold:
+        return ''
+    now = time.time() if now is None else now
+    cache = Path(cfg['root']) / '.claude/diag/housekeep/recycle-bin.json'
+    record = None
+    try:
+        record = json.loads(cache.read_text(encoding='utf-8'))
+        if not (0 <= now - float(record['checked']) < RECYCLE_BIN_CHECK_SECONDS):
+            record = None
+    except (OSError, ValueError, KeyError, TypeError):
+        record = None  # silent-ok: no usable cache means query now
+    if record is None:
+        try:
+            usage = (query or recycle_bin_usage)()
+            record = {'checked': now, 'usage': usage}
+        except (OSError, ValueError, TypeError) as exc:
+            record = {'checked': now, 'error': str(exc)}
+        if record.get('usage', 0) is not None or 'error' in record:   # no Bin here (None) is not an answer to keep
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_bytes(json.dumps(record).encode('utf-8'))
+            except OSError as exc:
+                record['cache_error'] = str(exc)
+    notes = []
+    try:
+        when = time.strftime('%Y-%m-%d %H:%M', time.localtime(float(record['checked'])))
+        if record.get('error'):
+            notes.append('Recycle Bin usage unavailable (checked {}): {}'.format(when, record['error']))
+        usage = record.get('usage')
+        if usage is not None and usage['bytes'] >= threshold * 1024**3:
+            notes.append('Recycle Bin is {:.1f} GiB logical ({} items, checked {}); review and empty deliberately'.format(
+                usage['bytes'] / 1024**3, usage['items'], when))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+        notes.append('Recycle Bin usage unavailable: malformed cache ({})'.format(exc))
+    if record.get('cache_error'):
+        notes.append('Recycle Bin check cache not written ({}); the Bin is queried every sweep until it is'.format(
+            record['cache_error']))
+    return '; '.join(notes)
 
 
 def periodic_note(cfg):
@@ -574,6 +701,7 @@ def main(argv, cfg, recycler, protect=lambda p: ''):
     q.add_argument('receipt')
     q.add_argument('--to', required=True)
     a = p.parse_args(argv)
+    done = []
     try:
         if a.command in ('report', 'plan'):
             doc = plan(cfg, protect)
@@ -581,7 +709,7 @@ def main(argv, cfg, recycler, protect=lambda p: ''):
                 Path(a.output).write_text(json.dumps(doc, indent=2)+'\n', encoding='utf-8')
             print(json.dumps(dict(plan=doc, approval_sha256=digest(doc)), indent=2))
         elif a.command == 'apply':
-            rows = apply(json.loads(Path(a.plan).read_text(encoding='utf-8')), cfg, recycler, a.approved_plan_sha256, protect)
+            rows = apply(json.loads(Path(a.plan).read_text(encoding='utf-8')), cfg, recycler, a.approved_plan_sha256, protect, done)
             print(json.dumps(rows, indent=2))
             return int(any(not r['recycled'] for r in rows))
         elif a.command == 'prune-plan':
@@ -600,4 +728,7 @@ def main(argv, cfg, recycler, protect=lambda p: ''):
         return 0
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         print('BACKUP ARCHIVE REFUSED: '+str(exc))
+        if done:
+            print('Completed before the refusal (archived; recycled unless an error is shown):')
+            print(json.dumps(done, indent=2))
         return 2

@@ -136,6 +136,7 @@ DEFAULTS = {
     "sweep_every_hours": 6,           # session start launches a sweep at most this often
     "codex_sessions_warn_gib": 5,     # session note when ~/.codex/sessions passes this
     "worktrees_warn": 10,             # session note when the toolkit repo has more worktrees than this
+    "recycle_bin_warn_gib": 10,       # session note when the Recycle Bin passes this; queried once a day; 0 = off
 }
 LAUNCH_RE = re.compile(r"^launch-(\d{8})-(\d{6})$")
 STAMP_RE = re.compile(r"^(\d{8})_(\d{6})$")
@@ -149,7 +150,6 @@ def load_config(path: Path | None) -> dict:
     p = Path(path) if path else DEFAULT_CONFIG
     if p.is_file():
         data = json.loads(p.read_text(encoding="utf-8"))
-        data.pop("recycle_bin_warn_gib", None)  # Configs predating removal can still load.
         unknown = sorted(set(data) - set(DEFAULTS) - {"root", "_comment"})
         if unknown:
             raise ValueError("unknown config key(s) in {}: {}".format(p, ", ".join(unknown)))
@@ -1930,6 +1930,33 @@ def worktree_count(root: Path) -> int | None:
     return max(0, sum(1 for line in out.stdout.splitlines() if line.startswith("worktree ")) - 1)
 
 
+DISK_TAIL = " -- python tools/housekeep.py report\n"
+
+
+def add_bin_note(cfg, state: Path) -> None:
+    """The Recycle Bin warning, added to the session note AFTER the capped sweep has released the worker lock: Windows'
+    total can take minutes with a large Bin (one query a day, cached; user ruling 2026-11-29), and a command the user
+    asked for waits on that lock. Never raises: a failure is itself the note."""
+    try:
+        note = certainty.recycle_bin_note(cfg)
+    except Exception as exc:                          # the note says it; session start must still get its line
+        note = "Recycle Bin check failed ({}: {})".format(type(exc).__name__, str(exc)[:200])
+    if not note:
+        return
+    try:
+        text = state.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    if note in text:
+        return
+    old = text[len("DISK: "):-len(DISK_TAIL)] if text.startswith("DISK: ") and text.endswith(DISK_TAIL) else ""
+    try:
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text("DISK: " + "; ".join(n for n in (old, note) if n) + DISK_TAIL, encoding="utf-8")
+    except OSError:
+        pass  # silent-ok: the note is a convenience; the cached answer is shown by the next session that can write it
+
+
 def session(cfg, state: Path) -> int:
     """The session-start job: sweep the toolkit's temp dirs, then write a one-line note for the next banner when
     something needs the user (free space near the floor, Codex sessions or worktrees past their threshold).
@@ -2153,7 +2180,10 @@ def main(argv, *, cli=False) -> int:
             if sweep_switched_off():
                 return 0
             from modding_harness.housekeep_budget import run
-            return run(cfg["root"], lambda: _run(cmd, args, cfg), busy_code=0)
+            code = run(cfg["root"], lambda: _run(cmd, args, cfg), busy_code=0)
+            if len(args) == 1:
+                add_bin_note(cfg, Path(args[0]))
+            return code
         if cli and cmd not in ("announce", "version"):
             return foreground(cfg, lambda: _run(cmd, args, cfg))
         return _run(cmd, args, cfg)

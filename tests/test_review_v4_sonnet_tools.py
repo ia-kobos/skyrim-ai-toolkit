@@ -104,6 +104,50 @@ def test_a_partly_recycled_prune_leaves_the_vault_prunable(setup):  # noqa: F811
     assert tombs and not tombs & {i for o in refused for i in o["record_ids"]}, "a refused archive keeps its restore receipts"
 
 
+def _tombs(cfg):
+    return {p.stem for p in (Path(cfg["backup_archive"]["destination"]) / "retired").glob("*.json")}
+
+
+def test_an_archive_the_recycler_took_but_called_failed_is_retired(setup):  # noqa: F811
+    """Its call failed after the move: the archive is gone, so its receipts are tombstoned, or the vault could never be
+    pruned again (every later plan reads its missing archive as a failed checksum)."""
+    cfg, rows = _two_objects(setup)
+    doc = b.prune_plan(cfg)
+
+    def took_then_failed(paths):
+        for p in paths:
+            Path(p).unlink()
+        return {p: "the shell reported an error after the move" for p in paths}
+    with pytest.raises(b.Refused, match="failed/left in place"):
+        b.prune(doc, cfg, b.digest(doc), recycler=took_then_failed)
+    assert _tombs(cfg) == {i for o in doc["objects"] for i in o["record_ids"]}
+    b.prune_plan(cfg)                                    # no "vault verification incomplete"
+
+
+def test_an_archive_still_on_disk_keeps_its_receipts_whatever_the_recycler_said(setup):  # noqa: F811
+    cfg, rows = _two_objects(setup)
+    doc = b.prune_plan(cfg)
+    with pytest.raises(b.Refused, match="reported recycled but still present"):
+        b.prune(doc, cfg, b.digest(doc), recycler=lambda paths: {p: None for p in paths})
+    assert not _tombs(cfg), "an archive still on disk was tombstoned"
+
+
+def test_an_archive_whose_state_cannot_be_read_counts_as_still_there(setup, monkeypatch):  # noqa: F811
+    """A share that dropped: lstat fails with something other than "not found". Its receipts must stay."""
+    cfg, rows = _two_objects(setup)
+    doc = b.prune_plan(cfg)
+    real = b.os.lstat
+
+    def flaky(path, *a, **k):
+        if str(path).endswith(".zip"):
+            raise PermissionError("the network share dropped")
+        return real(path, *a, **k)
+    monkeypatch.setattr(b.os, "lstat", flaky)
+    with pytest.raises(b.Refused):
+        b.prune(doc, cfg, b.digest(doc), recycler=lambda paths: {p: "share unavailable" for p in paths})
+    assert not _tombs(cfg)
+
+
 def test_a_stale_partial_archive_is_explained(setup):  # noqa: F811
     source, cfg, recycler = setup
     doc = b.plan(cfg)
