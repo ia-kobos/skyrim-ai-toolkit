@@ -4,6 +4,7 @@ r"""assign: same-command LITERAL assignments, for operands written as a variable
     bash_value(raw)                    -> the literal value of a bash assignment's right-hand side, or None
     ps_assignment(segment)             -> (name, value) for `$name = 'literal'`, or None
     expand_word(raw, dialect, lookup)  -> the word with each $NAME / ${NAME} replaced, or None
+    ps_splat(text, name)               -> {key (lower case): literal} of `$name = @{...}` for `@name`, or None
     normalize(text)                    -> text with backslash-newline joined and every quote/backslash removed
     poisoned(text, dialect)            -> the poison class that turns ALL resolution in the command off, or ""
 
@@ -55,6 +56,7 @@ expands %K% when the LINE is read, before `set` runs.
 """
 from __future__ import annotations
 
+import functools
 import re
 from typing import Callable, Dict, Optional, Tuple
 
@@ -143,12 +145,80 @@ _PRINTF_V = re.compile(r"-[A-Za-z]{0,8}v")
 _WAIT_P = re.compile(r"-[A-Za-z]{0,8}p")
 _PS_VAR_CMDLET = re.compile(r"(?<![\w-])(?:set|new|get|clear|remove)-variable(?![\w-])|(?<![\w$-])(?:sv|nv|gv|clv|rv)"
                             r"(?![\w-])", re.IGNORECASE)
+# Review of 54a1dae (H2): writers of a variable that never spell `$name`. Tee-Object / tee writes one with -Variable
+# (any prefix from -va); a splat or hashtable key may be a common variable parameter (`@{OutVariable='p'}`, `ov=`);
+# PowerShell takes the en/em dashes and the horizontal bar as `-`; Import-LocalizedData -BindingVariable writes one.
+# (`set p ...`, Set-Variable's alias, is counted as a write of p by write_counts, which every resolution checks.)
+_PS_DASH = "-\u2013\u2014\u2015"
+_PS_TEE_VAR = re.compile(r"[" + _PS_DASH + r"]va[a-z]{0,6}(?![\w-])", re.IGNORECASE)
+# Review of 3f10839 (narrowing): such a key counts only inside a `@{...}` table (read with its quotes, so `"Error = $e"`,
+# `docker -e VAR=1` and `curl -d in=1` are not keys) or set on a variable (`$h.OutVariable =`, `$h['ov'] =`,
+# `$h.Add('ov', ...)`), which a splat (`Get-Item x @h`) then hands over.
+_SQ = "'\u2018\u2019\u201a\u201b"
+_DQ = '"\u201c\u201d\u201e'
+_TABLE_KEY = re.compile("[ \t\r\n;]*[" + _SQ + _DQ + "]?([A-Za-z]{2,32})[" + _SQ + _DQ + "]?[ \t]{0,64}=(?!=)")
+_MEMBER_KEY = re.compile("\\$[A-Za-z_][A-Za-z0-9_]{0,63}(?:\\.([A-Za-z]{2,32})[ \t]{0,64}=(?!=)"
+                         "|\\[[ \t]{0,64}[" + _SQ + _DQ + "]?([A-Za-z]{2,32})[" + _SQ + _DQ + "]?[ \t]{0,64}\\][ \t]{0,64}=(?!=)"
+                         "|\\.add\\([ \t]{0,64}[" + _SQ + _DQ + "]?([A-Za-z]{2,32}))", re.IGNORECASE)
+
+
+def _variable_word(word: str) -> bool:
+    """A common variable parameter, by name or alias or a prefix of one (`OutVariable`, `ov`, `outvar`, `Variable`)."""
+    w = word.lower()
+    return w in _PS_VAR_ALIASES or any(v.startswith(w) for v in _PS_VAR_PARAMS + ("variable",))
+
+
+def _variable_key(text: str) -> bool:
+    """A common variable parameter as a key of a `@{...}` table, or set on a hashtable variable (see above). Linear: one
+    pass that tracks quotes, comments and nested braces."""
+    if any(_variable_word(next(g for g in m.groups() if g)) for m in _MEMBER_KEY.finditer(text)):
+        return True
+    stack, i, n = [], 0, len(text)
+
+    def key_at(j: int) -> bool:
+        m = _TABLE_KEY.match(text, j)
+        return bool(m) and _variable_word(m.group(1))
+    while i < n:
+        c = text[i]
+        if c in _SQ:
+            i += 1
+            while i < n and not (text[i] in _SQ and not text.startswith("''", i)):
+                i += 2 if text.startswith("''", i) else 1
+        elif c in _DQ:
+            i += 1
+            while i < n and text[i] not in _DQ:
+                i += 2 if text[i] == "`" else 1
+        elif c == "`":
+            i += 1
+        elif c == "#" and (i == 0 or text[i - 1].isspace()):
+            while i < n and text[i] not in "\r\n":
+                i += 1
+            continue
+        elif c == "@" and text.startswith("{", i + 1):
+            stack.append("table")
+            if key_at(i + 2):
+                return True
+            i += 1
+        elif c == "{":
+            stack.append("block")
+        elif c == "}":
+            if stack:
+                stack.pop()
+        # Review of b440293: a key boundary is every entry separator _ps_table accepts (_PS_HASH_SEP, _PS_HASH_KEY):
+        # `;`, CR and LF. A lone CR was a separator there and none here, so `@{Force=$true<CR>OutVariable='p'}` read
+        # as a certain table that writes no variable.
+        elif c in ";\r\n" and stack and stack[-1] == "table" and key_at(i + 1):
+            return True
+        i += 1
+    return False
+_PS_PSDEFAULT = re.compile(r"psdefaultparametervalues", re.IGNORECASE)
 _PS_WORDS = re.compile(r"variable:|\[ref\]|psvariable|sessionstate|invokescript|\.value\s{0,64}=(?!=)"
                        r"|(?<![\w-])(?:iex|invoke-expression)(?![\w-])|\$\{?(?:script|global|private|using|local):"
                        r"|=\s{0,64}\{|(?:^|[\s;|(){}=])[&.]\s{0,64}[${]", re.IGNORECASE)
 _PS_QUOTED_CALL = re.compile("(?:^|[\\s;|(){}=])[&.]\\s{0,64}['\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e]")
-_PS_PARAM = re.compile(r"(?<![\w-])-([A-Za-z]{2,32})(?![\w-])")
-_PS_VAR_PARAMS = ("outvariable", "errorvariable", "warningvariable", "informationvariable", "pipelinevariable")
+_PS_PARAM = re.compile(r"(?<![\w\-\u2013\u2014\u2015])[\-\u2013\u2014\u2015]([A-Za-z]{2,32})(?![\w-])")
+_PS_VAR_PARAMS = ("outvariable", "errorvariable", "warningvariable", "informationvariable", "pipelinevariable",
+                  "bindingvariable")
 _PS_VAR_ALIASES = frozenset(("ov", "ev", "wv", "iv", "pv"))
 
 
@@ -209,6 +279,10 @@ def poisoned(text: str, dialect: str, evals=None) -> str:
             p = m.group(1).lower()
             if p in _PS_VAR_ALIASES or any(v.startswith(p) for v in _PS_VAR_PARAMS):
                 return "variable-parameter"
+        if _variable_key(_CONT.sub("", text)):
+            return "variable-key"
+        if _PS_PSDEFAULT.search(t):
+            return "psdefaultparametervalues"
     if dialect == "bash":
         for p in _PIECE.finditer(t):
             piece = p.group()
@@ -221,6 +295,8 @@ def poisoned(text: str, dialect: str, evals=None) -> str:
         if w == ".":
             return "dot-source"
         if dialect != "bash":
+            if w in ("tee", "tee-object") and any(_PS_TEE_VAR.match(r) for r in rest):
+                return "tee-variable"
             continue
         if w == "eval" and evals is not None and len(rest) == 1 and _EVAL_VAR.fullmatch(rest[0]):
             evals.append(_EVAL_VAR.fullmatch(rest[0]).group(1))
@@ -427,3 +503,118 @@ def expand_word(raw: str, dialect: str, lookup: Callable[[str], Optional[str]], 
     if dialect == "powershell":
         return _ps_word(raw, lookup)
     return None
+
+
+# ------------------------------------------------------------------------------------------------- splatting
+# Guard gap fix (move splat, 2026-11-29): `$p=@{LiteralPath='<install>/Data'; Destination='C:/x'}; Move-Item @p`
+# moves Data away, and targets._resolve rightly reads `@p` as no file. ps_splat reads the hashtable $p certainly
+# holds, so the move rules can judge the folder it names. CERTAIN only (else None, and the caller fails closed): the
+# text mentions `$name` exactly once, in the assignment (no second write, no `$p.Path = ...`, no `$p['Path']`, no
+# `$p.Add(...)`, no `foreach ($p in ...)`), nothing poisons resolution (Set-Variable, -OutVariable, `[ref]`, iex and
+# the rest of POLICY: the writes that need no `$name`), and every entry is `Key = 'literal'`,
+# `Key = "literal"` (no `$`, no backtick) or `Key = $true|$false|$null`, keys plain and unique.
+_PS_VAR_NAMED = r"\$\{?%s\}?(?![\w:])"
+_PS_HASH_OPEN = re.compile(r"[ \t]{0,64}=[ \t]{0,64}@\{")
+_PS_HASH_KEY = re.compile(r"[ \t\r\n;]*(?:(" + _IDENT + r")|'(" + _IDENT + r")'|\"(" + _IDENT + r")\")[ \t]{0,64}=(?!=)[ \t]{0,64}")
+_PS_HASH_CONST = re.compile(r"\$(?:true|false|null)(?![\w:])", re.IGNORECASE)
+_PS_HASH_END = re.compile(r"[ \t\r\n;]*\}")
+_PS_HASH_SEP = re.compile(r"[ \t]{0,64}[;\r\n}]")
+_PS_HASH_TAIL = re.compile(r"[ \t]{0,64}(?:[;\r\n]|\Z)")
+# Review of 3f10839 (B2): PowerShell 7 carries a pipeline on when the next line that holds code starts with `|`.
+_PS_NEXT_CODE = re.compile(r"(?:[ \t\r]*(?:#[^\n]*)?\n)*[ \t\r]*")
+
+
+def _continued(text: str, at: int) -> bool:
+    """After the table's line ends at `at`: the next line holding code continues it (`| ...`), or a block comment
+    hides what follows (`<#`)."""
+    j = _PS_NEXT_CODE.match(text, at).end()
+    return text.startswith("|", j) or text.startswith("<#", j)
+
+
+# Review of 3d0de03: another splat in the command can hand a call a common variable parameter whose key is no literal
+# `@{}` key (`$q="OutVariable=p" | ConvertFrom-StringData`, ``@{"Out`Variable"='p'}``, `$q.Item('OutVariable')='p'`,
+# ConvertFrom-Json -AsHashtable, ...), and so write $name without spelling it. Every OTHER unquoted splat word must be
+# a plainly named, certain literal table (_ps_table) with no variable-writing key, or $name is not certain.
+_PS_SPLAT_USE = re.compile("(?:^|(?<=[\\s;|&(,=]))@(?![({\\s" + _SQ + _DQ + "])([^\\s;|&(),]{1,256})")
+_PLAIN_NAME = re.compile(_IDENT)
+
+
+@functools.lru_cache(maxsize=256)
+def ps_splat(text: str, name: str) -> Optional[Dict[str, str]]:
+    """{key (lower case): value} of the literal hashtable `$name = @{...}` the command certainly assigns, for a
+    PowerShell splat `@name`; None when that is not certain (see above). Cached (review L2: two rules ask for each
+    mover); callers must not change the dict it returns."""
+    table = _ps_table(text, name)
+    if table is None:
+        return None
+    for m in _PS_SPLAT_USE.finditer(text):
+        other = m.group(1)
+        if other.lower() == name.lower():
+            continue
+        if not _PLAIN_NAME.fullmatch(other):
+            return None                                 # `@q.x`, `@global:q`, `@\u00e4`: a splat this reader cannot read
+        # A certain table never holds a variable-writing key: poisoned() (inside _ps_table) refuses any such key
+        # of a `@{}` table, so the other table's being certain is the whole test.
+        if _ps_table(text, other) is None:
+            return None
+    return table
+
+
+def _ps_table(text: str, name: str) -> Optional[Dict[str, str]]:
+    """ps_splat's own reading of `$name = @{...}`, without the other-splat check. Linear: one pass over the table."""
+    if not name or poisoned(text, "powershell"):
+        return None
+    if write_counts(normalize(text)).get(name.lower(), 0) != 1:
+        return None                                     # review H2: written somewhere without spelling `$name`
+    uses = list(re.finditer(_PS_VAR_NAMED % re.escape(name), text, re.IGNORECASE))
+    if len(uses) != 1:
+        return None
+    m = _PS_HASH_OPEN.match(text, uses[0].end())
+    if not m:
+        return None
+    i, out = m.end(), {}
+    while True:
+        end = _PS_HASH_END.match(text, i)
+        if end:
+            # Review H1: the table must be the whole value (`@{..} + @{LiteralPath=..}`, `@{..} | % {...}` are not).
+            tail = _PS_HASH_TAIL.match(text, end.end())
+            return out if tail and not _continued(text, tail.end()) else None
+        k = _PS_HASH_KEY.match(text, i)
+        if not k:
+            return None
+        key = (k.group(1) or k.group(2) or k.group(3)).lower()
+        if key in out:
+            return None                                 # PowerShell refuses a duplicate key: not one certain table
+        i = k.end()
+        c = text[i:i + 1]
+        if c == "'":
+            j, buf = i + 1, []
+            while True:
+                q = text.find("'", j)
+                if q < 0:
+                    return None
+                buf.append(text[j:q])
+                if text.startswith("''", q):
+                    buf.append("'")
+                    j = q + 2
+                    continue
+                break
+            value, i = "".join(buf), q + 1
+            if any(ch in value for ch in "‘’‚‛"):
+                return None
+        elif c == '"':
+            q = text.find('"', i + 1)
+            if q < 0:
+                return None
+            value = text[i + 1:q]
+            if any(ch in value for ch in "$`“”„"):
+                return None
+            i = q + 1
+        else:
+            const = _PS_HASH_CONST.match(text, i)
+            if not const:
+                return None                             # a variable, an expression, a nested table: not a literal
+            value, i = const.group().lower(), const.end()
+        out[key] = value
+        if not _PS_HASH_SEP.match(text, i):
+            return None                                 # `Key = 'a' Key2 = 'b'`: not one PowerShell table

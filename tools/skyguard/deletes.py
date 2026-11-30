@@ -856,6 +856,29 @@ def _assigned_value(name: str, command: str) -> Optional[str]:
     return vals.pop() if len(vals) == 1 and "" not in vals else None
 
 
+def _expand_certain(word: str, command: str, dialect: str) -> Optional[str]:
+    """_expand_assigned, for a move SOURCE: None unless every variable met at ANY level (`$d="$q/Data"`, then `$q`) is
+    written exactly once in the command and nothing poisons resolution (assign.py), so the one assignment
+    _assigned_value finds is the value. Review of 54a1dae (H2, scalar half) and of 3f10839 (B1): `$q='C:/x'; set q
+    '<install>'; $d="$q/Data"; Move-Item -LiteralPath $d ...` (also `sv`, `tee -Var q`) rewrites a variable without
+    spelling `$q =`, and reading the source through the text guess lifted the unresolved-move refusal. The count is
+    PowerShell's only: `set q` writes without spelling `$q =`, while bash's hidden writers (read, printf -v, declare,
+    ...) are poison, and its over-count (`echo "ROOT=$ROOT"`) would only lose the precise S-DEL-INSTALL name."""
+    from . import assign
+    if assign.poisoned(command, dialect):
+        return None
+    counts = assign.write_counts(assign.normalize(command)) if dialect == "powershell" else None
+    for _ in range(3):
+        names = [m.group(1) or m.group(2) for m in _VAR_REF.finditer(word)]
+        if counts is not None and any(counts.get(n.lower(), 0) != 1 for n in names):
+            return None
+        new = _VAR_REF.sub(lambda m: _assigned_value(m.group(1) or m.group(2), command) or m.group(0), word)
+        if new == word:
+            break
+        word = new
+    return word
+
+
 def _expand_assigned(word: str, command: str) -> str:
     """The word with each variable the command itself assigns one value replaced by that text, three levels deep
     (`B="$P/.claude/backups"`, `P="C:/Game"`). A pricing aid for where a MOVE lands or starts (final review B-I1:
@@ -870,8 +893,16 @@ def _expand_assigned(word: str, command: str) -> str:
 
 def _landing(e, word: str, command: str, cwd: str, env) -> Optional[str]:
     """Where an unresolved move word most likely points: its same-command assignments expanded, else the literal folder
-    before its first expansion (`Data/textures/$f` lands in Data/textures). None when neither resolves."""
-    x = _expand_assigned(word, command)
+    before its first expansion (`Data/textures/$f` lands in Data/textures). None when neither resolves. Review of
+    3f10839 (B1): a variable that is not certainly its one assignment is not expanded (_expand_certain), or a
+    destination rewritten by `set`/`sv`/`tee -Var` could pass for one inside the install. PowerShell only: priced on
+    47,332 real Bash commands, the poison check alone newly refused 6 ordinary moves (a function or a dot-source in the
+    same command), and bash's writers that skip `N=` are those poison forms, not a `set`."""
+    if e.dialect == "powershell":
+        x = _expand_certain(word, command, e.dialect)
+        x = word if x is None else x
+    else:
+        x = _expand_assigned(word, command)
     a = targets.resolve_operand(e, x, cwd, env) if x != word else None
     if a is None:
         pre = re.split(r"[$%`]", x, maxsplit=1)[0]
@@ -976,8 +1007,9 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
                     d = _landing(e, dst, command, cwd, env)
                 dz = targets.zone(place(d)[1], roots) if d is not None else ""
                 a = None if src is UNRESOLVED else targets.resolve_operand(e, src, cwd, env)
-                if a is None and src is not UNRESOLVED and _expand_assigned(src, command) != src:
-                    a = targets.resolve_operand(e, _expand_assigned(src, command), cwd, env)
+                x = _expand_certain(src, command, e.dialect) if a is None and src is not UNRESOLVED else None
+                if x is not None and x != src:
+                    a = targets.resolve_operand(e, x, cwd, env)
                 if a is None:
                     if dz in RULE_OF:
                         continue

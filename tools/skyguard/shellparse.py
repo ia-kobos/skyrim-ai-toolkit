@@ -146,6 +146,9 @@ class Parsed(NamedTuple):
     # The "?" execs whose program word offered NO candidate (no same-command assignment, default or literal part):
     # the guard has no idea what runs. A protected path in their words asks the user (S-OPAQUE-PROTECTED).
     unnamed: Tuple[Exec, ...] = ()
+    # Move splat fix: each PowerShell move/rename whose splat (or $PSDefaultParameterValues) the parser could not read,
+    # with the code text it came from. writes.scan fails closed on these (S-MOVE-ROOT).
+    unread_splats: Tuple[Tuple[Exec, str], ...] = ()
 
 
 class _ListItem(str):
@@ -208,6 +211,24 @@ def _basename(word: str) -> str:
     return word[cut + 1:]
 
 
+def rename_move(e: Exec) -> Optional[Exec]:
+    """The `move-item <src> <folder>/<new name>` a Rename-Item / cmd `ren` makes (_Resolver._rename_as_move), or None
+    when it names no source or no new name. Also read for a splatted Rename-Item (deletes.splat_execs)."""
+    if e.program == "rename":
+        words = [w for w in e.argv if not w.startswith("/")]
+        src, new = (words[0], words[1]) if len(words) > 1 else ("", "")
+    else:
+        s = ps_param(e, "path", 0, slot=("literalpath",)) or ps_param(e, "LiteralPath")
+        nn = ps_param(e, "newname", 1, before=(("path", "literalpath"),))
+        src, new = (s[0] if s else ""), (nn[0] if nn else "")
+    if not src or not new:
+        return None
+    head = re.split(r"[/\\]+", src.rstrip("/\\"))[:-1]
+    dst = "/".join(head + [_basename(new)]) if head else _basename(new)
+    return Exec("move-item", (src, dst), (True, True), (), e.dialect, e.cd_before, e.stdin_from, e.segment, "",
+                e.subst)
+
+
 def program_name(word: str, dialect: str, dynamic: bool = False) -> str:
     """The normalised program a command word names (see the module docstring)."""
     b = _basename(word)
@@ -251,6 +272,19 @@ PS_SWITCHES = ("recurse", "force", "whatif", "confirm", "verbose", "debug", "pas
                "readonly", "system", "followsymlink", "usetransaction", "asstring", "asbytestream")
 
 
+# Alias gap fix (2026-11-29): PowerShell's own parameter aliases. `-LP` and `-PSPath` are -LiteralPath on Move-Item,
+# Copy-Item, Rename-Item, Remove-Item, Get-ChildItem and the *-Content / *-Item cmdlets; `Move-Item -LP <install>/Data`
+# was read as naming no path and so moved Data away unrefused. Every rule reads parameters through ps_param, so the
+# aliases are honoured here, once. A prefix of an alias counts too (`-PSP`): reading one more word as a path only ever
+# refuses more.
+PS_PARAM_ALIASES = {"literalpath": ("lp", "pspath"), "filepath": ("path", "pspath"), "name": ("psproperty",)}
+
+
+def _names_param(key: str, name: str) -> bool:
+    """The typed parameter `-key` (lower case, no dash) names parameter `name`: a prefix of it or of an alias."""
+    return bool(key) and (name.startswith(key) or any(a.startswith(key) for a in PS_PARAM_ALIASES.get(name, ())))
+
+
 def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[str, ...] = (),
              before: Tuple[Tuple[str, ...], ...] = ()) -> Tuple[str, ...]:
     """Values of PowerShell parameter `name` in `ex.argv`: `-Name v`, `-Na v` (any prefix), `-Name:v`; plus the
@@ -279,7 +313,7 @@ def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[st
             key, _, attached = w[1:].partition(":")
             key = key.lower()
             named.append(key)
-            if key and want.startswith(key):
+            if _names_param(key, want):
                 if attached:
                     out.append(attached)
                 elif k + 1 < len(argv):
@@ -295,7 +329,7 @@ def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[st
         pos.append(items)
         k += 1
     def by_name(names):
-        return any(key and n.startswith(key) for key in named for n in names)
+        return any(_names_param(key, n) for key in named for n in names)
 
     if position is not None and not (slot and by_name((want,) + slot)):
         position -= sum(1 for names in before if by_name(names))
@@ -310,7 +344,7 @@ def ps_param(ex: Exec, name: str, position: Optional[int] = None, slot: Tuple[st
 class _Ctx:
     __slots__ = ("tokens", "out", "frame_ids", "via_xargs", "root", "counts", "subst", "dialect", "poison", "unread",
                  "aliases", "codes", "xargs", "unnamed", "lits", "evals", "location_ambiguous", "functions",
-                 "fn_depth", "fn_tokens")
+                 "fn_depth", "fn_tokens", "src", "origin")
 
     def __init__(self, root: str = "", dialect: str = ""):
         self.unread = False             # decoded code or location ambiguity prevents a complete scope proof
@@ -333,6 +367,8 @@ class _Ctx:
         self.evals: List[str] = []      # guard3: eval-of-one-variable statements poisoned() deferred (_settle_evals)
         self.counts: Optional[dict] = None
         self.subst: Tuple[Tuple[str, str], ...] = ()     # the Exec.subst of the simple command being resolved
+        self.src = root                 # the code text being read now (the root, or a -c / decoded / block text)
+        self.origin: dict = {}          # id(mover exec) -> (depth, the code text it came from): splat reading
 
     def writes(self, name: str) -> int:
         if self.counts is None:
@@ -2436,6 +2472,8 @@ class _Resolver:
             body = self.bodies[-1][0]
         e = Exec(program, tuple(self.v[k:]), tuple(self.q[k:]), self.redirs, self.d, self.cd, stdin, self.seg,
                  body, self.ctx.subst)
+        if program in SPLAT_MOVERS:
+            self.ctx.origin[id(e)] = (self.depth, self.ctx.src)
         self.ctx.out.append(e)
         self.made.append(e)
         if program == "?" and self.no_candidate:
@@ -2862,19 +2900,9 @@ class _Resolver:
         """RT-A: `Rename-Item b.txt a.esp` / cmd `ren b.txt a.esp` is a MOVE inside the source's own folder (the new
         name is a name, never a path): also emitted as `move-item <src> <folder>/<new name>`, so the copy and move rules
         judge it as one."""
-        if e.program == "rename":
-            words = [w for w in e.argv if not w.startswith("/")]
-            src, new = (words[0], words[1]) if len(words) > 1 else ("", "")
-        else:
-            s = ps_param(e, "path", 0, slot=("literalpath",)) or ps_param(e, "LiteralPath")
-            nn = ps_param(e, "newname", 1, before=(("path", "literalpath"),))
-            src, new = (s[0] if s else ""), (nn[0] if nn else "")
-        if not src or not new:
+        m = rename_move(e)
+        if m is None:
             return
-        head = re.split(r"[/\\]+", src.rstrip("/\\"))[:-1]
-        dst = "/".join(head + [_basename(new)]) if head else _basename(new)
-        m = Exec("move-item", (src, dst), (True, True), (), e.dialect, e.cd_before, e.stdin_from, e.segment, "",
-                 e.subst)
         self.ctx.out.append(m)
         self.made.append(m)
 
@@ -3270,6 +3298,15 @@ def _settle_evals(sc: _Scanner) -> None:
         ctx.poison = "eval"                         # an eval the records do not show (in a string, a nested shell)
 
 
+def _records_in(sc: _Scanner) -> None:
+    """_records_to_execs with ctx.src naming the scanner's own text while its execs are made (restored after)."""
+    saved, sc.ctx.src = sc.ctx.src, sc.t
+    try:
+        _records_to_execs(sc)
+    finally:
+        sc.ctx.src = saved
+
+
 def _records_to_execs(sc: _Scanner, recurse: bool = True) -> None:
     d, t, ctx = sc.DIALECT, sc.t, sc.ctx
     if sc.depth == 0:
@@ -3580,9 +3617,9 @@ def _sub(text: str, dialect: str, depth: int, cd: str, ctx: _Ctx, mode: str = "n
         try:
             sc.run()
         except ParseError:
-            _records_to_execs(sc)       # completed commands/substitutions remain evidence before a later syntax error
+            _records_in(sc)             # completed commands/substitutions remain evidence before a later syntax error
             raise
-        _records_to_execs(sc)
+        _records_in(sc)
         if final_dirs is not None:
             final_dirs.extend(sc.final_cds)
         return sc.final_cd
@@ -3605,19 +3642,106 @@ def _sub_speculative(text: str, dialect: str, depth: int, cd: str, ctx: _Ctx) ->
     except ParseError:
         pass
     try:
-        _records_to_execs(sc)
+        _records_in(sc)
     except ParseError:
         pass
+
+
+# Guard gap fix (move splat, 2026-11-29): a PowerShell move or rename can take its paths from a splatted hashtable
+# (`$p=@{LiteralPath='<install>/Data'; Destination='C:/x'}; Move-Item @p`, `mv @p`, `move @p`, `Rename-Item @p`,
+# `rni @p`). `@p` is no file (targets._resolve, final review I5), so the move was judged as an UNRESOLVED delete, which
+# is allowed from inside the install (S-DEL-UNRESOLVED-CWD): S-MOVE-ROOT was lost, and the store and self rules never
+# saw the folder either. The parser now also emits the exec's LITERAL spelling, right after it, when the hashtable is
+# certain (assign.ps_splat), so every rule judges the splat exactly as it judges `Move-Item -LiteralPath <folder>`.
+# An addition only: the `@p` exec stays, with every refusal it already had. A splat that cannot be read is
+# writes.scan's to fail closed on (S-MOVE-ROOT).
+SPLAT_MOVERS = frozenset(("move-item", "rename-item"))
+_SPLAT_WORD = re.compile(r"@([A-Za-z_][A-Za-z0-9_]{0,63})")
+# M1 (review of 54a1dae): any unquoted `@` word but `@(`, `@{` and a here-string is a splat, plainly named or not.
+_SPLAT_ANY = re.compile("@[^({'\"\\s\u2018\u2019\u201a\u201b\u201c\u201d\u201e]")
+_PSDEFAULT = re.compile(r"psdefaultparametervalues", re.IGNORECASE)
+_SPLAT_KEYS = {"path": "Path", "literalpath": "LiteralPath", "pspath": "LiteralPath", "lp": "LiteralPath",
+               "destination": "Destination", "newname": "NewName"}
+# Keys that name no path (switches and filters): skipped, as judging the move without them only refuses more.
+_SPLAT_OTHER = frozenset(("force", "passthru", "whatif", "confirm", "verbose", "debug", "usetransaction", "credential",
+                          "filter", "include", "exclude", "erroraction", "ea"))
+
+
+def splat_execs(e: Exec, command: Optional[str]) -> Tuple[List[Exec], bool]:
+    """(the literal spellings of a splatted PowerShell move or rename, every splat in it was read), the table read
+    from `command`, the code text the exec came from (None: not tied to one text). A Rename-Item is given as the move
+    it makes (rename_move). Not certain (no tied text, assign.ps_splat None, a splat that is not plainly named
+    (`@ä`, `@global:p`), or a key this reader does not know): ([], False), and the caller fails closed. A mover in a
+    command that mentions $PSDefaultParameterValues (which hands it parameters nothing spells) is never certain. No
+    splat at all: ([], True)."""
+    if e.dialect != "powershell" or e.program not in SPLAT_MOVERS:
+        return [], True
+    if command is None or _PSDEFAULT.search(assign.normalize(command)):
+        return [], False
+    argv: List[str] = []
+    quoted: List[bool] = []
+    found = False
+    for w, q in zip(e.argv, e.quoted):
+        if q or not _SPLAT_ANY.match(w):
+            argv.append(w)
+            quoted.append(q)
+            continue
+        m = _SPLAT_WORD.fullmatch(w)
+        if not m:
+            return [], False                              # `@ä`, `@global:p`, `@p.x`: a splat this reader cannot name
+        found = True
+        table = assign.ps_splat(command, m.group(1))
+        if table is None:
+            return [], False
+        for key, value in table.items():
+            if key in _SPLAT_KEYS:
+                argv += ["-" + _SPLAT_KEYS[key], value]
+                quoted += [False, True]
+            elif key not in _SPLAT_OTHER:
+                return [], False        # a key this reader does not bind (`Pat=` may be Path's prefix): fail closed
+    if not found:
+        return [], True
+    x = e._replace(argv=tuple(argv), quoted=tuple(quoted))
+    if e.program == "rename-item":
+        m = rename_move(x)
+        return ([m] if m is not None else []), True
+    return [x], True
+
+
+def _with_splats(ctx: _Ctx, command: str) -> Tuple[Tuple[Exec, ...], Tuple[Tuple[Exec, str], ...]]:
+    """(the execs, each splatted move or rename followed by its literal spelling (splat_execs); the movers that could
+    not be read, with their code text). M2 (review of 54a1dae): a table is read only from the ROOT command, for a mover
+    that came from it. One from a -c string, a decoded command or a block is never read (another shell may have
+    expanded that text, and the root's own table is not the one it sees): it fails closed on its own text and the
+    root's."""
+    out: List[Exec] = []
+    unread: List[Tuple[Exec, str]] = []
+    psdefault = bool(_PSDEFAULT.search(assign.normalize(command)))
+    for e in ctx.out:
+        out.append(e)
+        if e.dialect != "powershell" or e.program not in SPLAT_MOVERS:
+            continue
+        depth, src = ctx.origin.get(id(e), (None, ""))
+        if not psdefault and not any(not q and _SPLAT_ANY.match(w) for w, q in zip(e.argv, e.quoted)):
+            continue
+        tied = command if depth == 0 and src == command else None
+        spelled, certain = splat_execs(e, tied)
+        out += spelled
+        if not certain:
+            unread.append((e, src or command))
+    return tuple(out), tuple(unread)
 
 
 def _parse_one(command: str, dialect: str) -> Parsed:
     ctx = _Ctx(command, dialect)
     try:
         _sub(command, dialect, 0, "", ctx)
-        return Parsed(tuple(ctx.out), True, "", ctx.unread, tuple(ctx.codes), tuple(ctx.xargs), tuple(ctx.unnamed))
+        execs, unread = _with_splats(ctx, command)
+        return Parsed(execs, True, "", ctx.unread, tuple(ctx.codes), tuple(ctx.xargs), tuple(ctx.unnamed), unread)
     except ParseError as e:
-        return Parsed(tuple(ctx.out), False, "%s: %s" % (dialect, e), ctx.unread, tuple(ctx.codes), tuple(ctx.xargs),
-                      tuple(ctx.unnamed))
+        execs, unread = _with_splats(ctx, command)
+        return Parsed(execs, False, "%s: %s" % (dialect, e), ctx.unread, tuple(ctx.codes), tuple(ctx.xargs),
+                      tuple(ctx.unnamed), unread)
     except Exception as e:  # a bug here must read as "could not parse", never as an allow
         return Parsed(tuple(ctx.out), False, "internal error: %s: %s" % (type(e).__name__, e), ctx.unread,
                       tuple(ctx.codes), tuple(ctx.xargs), tuple(ctx.unnamed))
@@ -3635,6 +3759,7 @@ def parse(command: str, shell: str = "") -> Parsed:
             return _parse_one(command, d)
         a, b = _parse_one(command, "bash"), _parse_one(command, "powershell")
         return Parsed(a.execs + b.execs, a.ok and b.ok, "; ".join(x for x in (a.why, b.why) if x),
-                      a.unread or b.unread, a.codes + b.codes, a.xargs + b.xargs, a.unnamed + b.unnamed)
+                      a.unread or b.unread, a.codes + b.codes, a.xargs + b.xargs, a.unnamed + b.unnamed,
+                      a.unread_splats + b.unread_splats)
     except Exception as e:
         return Parsed((), False, "internal error: %s: %s" % (type(e).__name__, e))

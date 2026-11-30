@@ -68,7 +68,9 @@ _PWD_SUBST = {"powershell": re.compile(r"\$\(\s*(?:pwd|Get-Location|gl)\s*\)", r
               "bash": re.compile(r"\$\(\s*pwd(?:\s+-[LP])?\s*\)|`\s*pwd(?:\s+-[LP])?\s*`")}
 _PS_PROVIDER = re.compile(r"(?:Microsoft\.PowerShell\.Core\\)?FileSystem::", re.IGNORECASE)
 _PS_DRIVE = re.compile(r"[A-Za-z][A-Za-z0-9_]+:")      # HKLM:, Env:, Cert: -- not the filesystem
-_PS_SPLAT = re.compile(r"@[A-Za-z_?$^]")                # `@name`: PowerShell splatting, a variable's value
+# `@name`: PowerShell splatting, a variable's value. Review of 54a1dae (M1): any name, `@ä` and `@global:p` included;
+# only `@(` (handled above), `@{` and a here-string (`@'`, `@"`) are something else.
+_PS_SPLAT = re.compile("@[^{'\"\\s\u2018\u2019\u201a\u201b\u201c\u201d\u201e]")
 _CONFIG_LITERAL = re.compile(r"/documents/my games/skyrim[^/]*")
 
 
