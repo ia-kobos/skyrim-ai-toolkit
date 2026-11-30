@@ -1,6 +1,6 @@
 # Changelog
 
-## v4.3.1 — unreleased
+## v4.3.1 — 2026-11-30
 
 - **The guard refuses a splatted move or rename of a protected folder.** `$p=@{LiteralPath='<install>/Data';
   Destination='C:/x'}; Move-Item @p` (also `mv @p`, `move @p`, `Rename-Item @p`, `rni @p`, `ren @p`) moved Data, the
