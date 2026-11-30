@@ -191,7 +191,7 @@ def _variable_key(text: str) -> bool:
         elif c == "`":
             i += 1
         elif c == "#" and (i == 0 or text[i - 1].isspace()):
-            while i < n and text[i] != "\n":
+            while i < n and text[i] not in "\r\n":
                 i += 1
             continue
         elif c == "@" and text.startswith("{", i + 1):
@@ -204,7 +204,10 @@ def _variable_key(text: str) -> bool:
         elif c == "}":
             if stack:
                 stack.pop()
-        elif c in ";\n" and stack and stack[-1] == "table" and key_at(i + 1):
+        # Review of b440293: a key boundary is every entry separator _ps_table accepts (_PS_HASH_SEP, _PS_HASH_KEY):
+        # `;`, CR and LF. A lone CR was a separator there and none here, so `@{Force=$true<CR>OutVariable='p'}` read
+        # as a certain table that writes no variable.
+        elif c in ";\r\n" and stack and stack[-1] == "table" and key_at(i + 1):
             return True
         i += 1
     return False

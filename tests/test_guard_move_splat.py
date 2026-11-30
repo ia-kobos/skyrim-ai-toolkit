@@ -553,3 +553,45 @@ def test_ps_splat_needs_every_other_splat_certain_and_writing_no_variable():
     assert assign.ps_splat("$p=@{Path='a'}; Move-Item @p; Move-Item @P", "p") == {"path": "a"}
     two = "$q=@{Destination='C:/y'}; $p=@{LiteralPath='C:/x'}; Move-Item @p @q"
     assert assign.ps_splat(two, "p") == {"literalpath": "C:/x"} and assign.ps_splat(two, "q") == {"destination": "C:/y"}
+
+
+# ---- Review of b440293: the table reader and the variable-key poison must split entries at the same separators ------
+_SEPARATORS = (";", "\r", "\n", "\r\n", " ;\r\n ", "\t\r")
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("target", PROTECTED)
+@pytest.mark.parametrize("sep", _SEPARATORS, ids=repr)
+def test_a_variable_key_after_any_entry_separator_fails_closed(sep, target, cwd):
+    command = ("$p=@{Force=$true}; $q=@{Force=$true%sOutVariable='p'}; Write-Output '%s' @q; "
+               "Move-Item @p -Destination 'C:/x'" % (sep, target))
+    v, ids = judge(command, cwd)
+    want = ("S-MOVE-ROOT", "S-SAVE-STORE") if target == ROOT else ("S-MOVE-ROOT",)
+    assert v.decision == "deny" and ids and ids[0] in want, (v, ids)
+
+
+def test_every_separator_the_table_reader_accepts_is_a_variable_key_boundary():
+    """The invariant: for each character (and pair) _ps_table takes between two entries, a variable-writing key after
+    it is poisoned, so the table is never certain."""
+    from skyguard import assign
+    candidates = [chr(c) for c in range(0, 0x80)] + ["\x85", "\u2028", "\u2029", "\r\n", " ;", ";\r", "\n\r"]
+    accepted = []
+    for sep in candidates:
+        table = assign._ps_table("$q=@{A='1'%sB='2'}" % sep, "q")
+        if table == {"a": "1", "b": "2"}:
+            accepted.append(sep)
+            assert assign._ps_table("$q=@{A='1'%sOutVariable='p'}" % sep, "q") is None, repr(sep)
+            assert assign.poisoned("$q=@{A='1'%sOutVariable='p'}" % sep, "powershell") == "variable-key", repr(sep)
+    assert {";", "\r", "\n"} <= set(accepted), accepted
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_a_comment_ends_at_a_lone_cr_for_the_variable_key_scan(cwd):
+    """A `#` comment ends at CR too: a key after it is a key (the scalar `$d` is then not resolved as its literal)."""
+    from skyguard import assign
+    assert assign.poisoned("$h=@{A=1 # c\rOutVariable='d'}", "powershell") == "variable-key"
+    command = ("$d='C:/scratch/x'; $h=@{A=1 # c\rOutVariable='d'}; Get-Item '%s' @h; "
+               "Move-Item -LiteralPath $d -Destination 'C:/x'" % DATA)
+    v, ids = judge(command, cwd)
+    # never a silent move: refused, or (the parser reads the CR-split comment as a program it cannot name) asked
+    assert v.decision in ("deny", "ask") and ids, (v, ids)

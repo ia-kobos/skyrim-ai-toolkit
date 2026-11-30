@@ -9510,7 +9510,7 @@ _GMS += [
      'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-key-set-on-a-variable'),
     ('tools/skyguard/assign.py', '            if key_at(i + 2):\n', '            if False:\n',
      'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-first-table-key'),
-    ('tools/skyguard/assign.py', '        elif c in ";\\n" and stack and stack[-1] == "table" and key_at(i + 1):\n', '        elif c in ";\\n" and key_at(i + 1):\n',
+    ('tools/skyguard/assign.py', '        elif c in ";\\r\\n" and stack and stack[-1] == "table" and key_at(i + 1):\n', '        elif c in ";\\r\\n" and key_at(i + 1):\n',
      'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-keys-only-in-a-table'),
     ('tools/skyguard/assign.py', '            while i < n and not (text[i] in _SQ and not text.startswith("\'\'", i)):\n', '            while False:\n',
      'tests/test_guard_move_splat.py::test_common_variable_keys_poison_only_inside_a_table_or_on_a_variable', 'gms-poison-key-scan-skips-strings'),
@@ -9525,6 +9525,13 @@ _GMS += [
      'tests/test_guard_move_splat.py::test_ps_splat_needs_every_other_splat_certain_and_writing_no_variable', 'gms-other-splat-plainly-named'),
     ('tools/skyguard/assign.py', '        if _ps_table(text, other) is None:\n', '        if False:\n',
      'tests/test_guard_move_splat.py::test_ps_splat_needs_every_other_splat_certain_and_writing_no_variable', 'gms-other-splat-certain-table'),
+]
+# Review of b440293: the variable-key scan splits table entries where the table reader does.
+_GMS += [
+    ('tools/skyguard/assign.py', '        elif c in ";\\r\\n" and stack and stack[-1] == "table" and key_at(i + 1):\n', '        elif c in ";\\n" and stack and stack[-1] == "table" and key_at(i + 1):\n',
+     'tests/test_guard_move_splat.py::test_every_separator_the_table_reader_accepts_is_a_variable_key_boundary', 'gms-key-boundary-lone-cr'),
+    ('tools/skyguard/assign.py', '            while i < n and text[i] not in "\\r\\n":\n', '            while i < n and text[i] != "\\n":\n',
+     'tests/test_guard_move_splat.py::test_a_comment_ends_at_a_lone_cr_for_the_variable_key_scan', 'gms-key-scan-comment-ends-at-cr'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _GMS]
 _BS2 = [
