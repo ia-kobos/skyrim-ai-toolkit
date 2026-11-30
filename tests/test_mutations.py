@@ -4163,7 +4163,7 @@ _T7B_CLAUSES = [
     ("t7b-count-dollar", _AS, _COUNT, "    for rx in (_W_PLAIN, _W_FD):",
      _TA + "test_dollar_assignment_is_counted"),
     ("t7b-count-fd", _AS, _COUNT, "    for rx in (_W_PLAIN, _W_DOLLAR):", _t07b("fd-alloc")),
-    ("t7b-count-ps-tee", _AS, "tee-object|-variable|", "", _t07b("ps-tee-variable")),
+    ("t7b-count-ps-tee", _AS, "tee-object|-variable|", "", _TA + "test_tee_object_variable_is_counted"),
     ("t7b-count-increment", _AS, "    for m in _W_INC.finditer(text):", '    for m in _W_INC.finditer(""):',
      _TA + "test_increment_is_a_write"),
     ("t7b-count-bash-keywords", _AS, "        elif _KW_BASH.search(piece):", "        elif False:",

@@ -314,6 +314,12 @@ def test_dollar_assignment_is_counted():
     assert assign.write_counts("$p = 'x'; if ($y) { $p = 'z' }").get("p") == 2
 
 
+def test_tee_object_variable_is_counted():
+    # Tee-Object -Variable p writes $p. The tee poison (3f10839) now also turns resolution off for this, so the
+    # corpus row no longer reaches the count; this checks the count on its own.
+    assert assign.write_counts("$p = 'x'; Get-Item y | Tee-Object -Variable p").get("p") == 2
+
+
 # ------------------------------------------------------------------------------------------- fix round 1: poisoning
 # Broad, conservative: any of these anywhere in the command turns ALL resolution off (controller ruling). One case
 # per poison class, with an explicit id so a mutation can name it.

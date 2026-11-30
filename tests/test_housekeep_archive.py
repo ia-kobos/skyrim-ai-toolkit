@@ -214,12 +214,11 @@ class ArchiveFolder(Base):
     def test_a_save_copy_with_another_suffix_is_a_save(self):
         """A save copy such as `Save3.ess.bak` or `failed-checkpoint.ess.tmp` may be the only one left (release review
         2026-11-29: one sits in this install's agent output)."""
+        # No subTest: the mutation gate reads this test's junit report, which counts each subTest as a test.
         for name in ("Save3.ess.bak", "failed-checkpoint.ess.tmp", "Save3.SKSE.old", "save_001.xml.gz.bak"):
-            with self.subTest(name=name):
-                self.assertTrue(ha.is_save(self.d / "out" / "task" / name))
+            self.assertTrue(ha.is_save(self.d / "out" / "task" / name), name)
         for name in ("notes.essay.txt", "process.txt", "skse.log"):
-            with self.subTest(name=name):
-                self.assertFalse(ha.is_save(self.d / "out" / "task" / name))
+            self.assertFalse(ha.is_save(self.d / "out" / "task" / name), name)
         t = self.task()
         touch(t / "deep" / "failed-checkpoint.ess.tmp", b"a save")
         with self.assertRaisesRegex(ha.ArchiveError, "saves are never archived"):

@@ -478,12 +478,23 @@ def global_mo2(tmp_path: Path):
 
 
 @pytest.fixture(autouse=True)
-def _backup_sources_record_reads(request, monkeypatch):
+def _backup_sources_record_reads(request):
     """The cold-backup planner keeps every source on a drive that records no reads (4.3.1). CI runners may have
     last-access updates off, which would keep every fixture backup and test nothing; a test that checks the probe
-    itself or the refusal is marked `real_reads_probe`."""
+    itself or the refusal is marked `real_reads_probe`.
+
+    Its own MonkeyPatch, never the `monkeypatch` fixture: requesting that here would create it before a test's
+    `tmp_path` and undo it after, so a test's Path patches would still be in force while its tmp_path is removed
+    (CI run 46331085454, test_read_probe_refuses_remote_temp_before_accessing_it)."""
     if request.node.get_closest_marker("real_reads_probe"):
+        yield
         return
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _stub_read_probes(monkeypatch)
+        yield
+
+
+def _stub_read_probes(monkeypatch):
     import types
 
     def planner(value):

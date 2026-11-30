@@ -194,8 +194,11 @@ def test_no_test_reaches_the_real_bin_and_says_so(monkeypatch):
     def real(*_a, **_k):
         raise AssertionError("a test reached the real shell32")
     monkeypatch.setattr(ctypes, "WinDLL", real, raising=False)
-    monkeypatch.setattr(os, "name", "nt")
     monkeypatch.delenv("HOUSEKEEP_REAL_BIN_IN_TESTS", raising=False)
+    # Windows seen by this module only: setting os.name for the whole process breaks pytest's own path handling off
+    # Windows, so a failing run there wrote no report (CI run 46331085454).
+    import types
+    monkeypatch.setattr(b, "os", types.SimpleNamespace(name="nt", environ=os.environ))
     with pytest.raises(OSError, match="not queried: test environment"):
         b.recycle_bin_usage()
 

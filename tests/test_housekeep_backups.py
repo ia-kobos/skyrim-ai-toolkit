@@ -333,17 +333,35 @@ def test_the_read_probe_runs_on_the_sources_own_drive_and_leaves_nothing(setup, 
 
 @pytest.mark.real_reads_probe
 def test_a_network_source_is_never_probed_and_says_it_could_not_measure(monkeypatch, tmp_path):
+    """Refused on the path alone: no probe folder is made and Windows is not even asked about the drive (asking
+    can wait on the network). A reserved .invalid host, so nothing here can reach a real share."""
     b._READS_RECORDED.clear()
     made = []
-    import tempfile
-    monkeypatch.setattr(tempfile, 'TemporaryDirectory', lambda **k: made.append(k) or (_ for _ in ()).throw(OSError()))
-    monkeypatch.setattr(Path, 'resolve', lambda self, strict=False: Path('//hub/share/backups'))
+
+    def touched(*a, **k):
+        made.append((a, k))
+        raise OSError('the probe reached the share')
+    monkeypatch.setattr(b.tempfile, 'mkdtemp', touched)
+    if os.name == 'nt':
+        import ctypes
+        monkeypatch.setattr(ctypes.windll.kernel32, 'GetDriveTypeW', lambda root: touched(root) or 3)
+    monkeypatch.setattr(Path, 'resolve', lambda self, strict=False: Path('//unapproved.invalid/share/backups'))
     assert b.source_reads_recorded(tmp_path) == b.NO_READ_PROBE and not made
 
 
-def test_a_retry_after_a_failed_apply_is_not_refused_for_housekeeps_own_reads(setup):
+def test_a_retry_after_a_failed_apply_is_not_refused_for_housekeeps_own_reads(setup, monkeypatch):
     """The zip reads each member without recording it, so a retry of the same plan is not "read since the plan"."""
     source, cfg, recycler = setup
+
+    def recorded_open(file, mode='r', *args, **kwargs):
+        # An ordinary read is recorded, as NTFS does with last-access updates on. Set here, not left to the volume:
+        # CI's Windows runners do not record reads, so `ZipFile.write`'s own read would go unnoticed there.
+        if 'r' in mode and not isinstance(file, int):
+            st = os.stat(file)
+            os.utime(file, ns=(time.time_ns(), st.st_mtime_ns))
+        return open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile, 'open', recorded_open, raising=False)
     doc = b.plan(cfg)
 
     def refuses(paths):
@@ -359,7 +377,14 @@ def test_where_housekeeps_reads_cannot_be_hidden_the_generation_is_kept_and_says
     NTFS's 1-hour, relatime's 24-hour window), so the generation is kept with a named reason."""
     source, cfg, recycler = setup
     helper = b._reads_helper()
-    monkeypatch.setattr(helper, 'open_unrecorded', lambda path: open(path, 'rb'))
+    def recorded_open(path):
+        # The fallback's read is recorded, as NTFS does with last-access updates on. Set here, not left to the
+        # volume: CI's Windows runners do not record reads, so a real read would leave atime unchanged.
+        st = os.stat(path)
+        os.utime(path, ns=(time.time_ns(), st.st_mtime_ns))
+        return open(path, 'rb')
+
+    monkeypatch.setattr(helper, 'open_unrecorded', recorded_open)
     for d in source.iterdir():
         for f in d.rglob('*'):
             if f.is_file():
