@@ -38,8 +38,9 @@
   preserves Unix execute bits from verified release ZIPs, and refuses a release ZIP holding a file name that the
   ZIP reader or Windows would change while unpacking it. Each Recycle Bin move runs in a hidden worker with a time
   limit (120 s), and a stalled one is stopped and reported, never deleted; paths given in 8.3 short form recycle.
-  An item counts as recycled only when the Bin's own record of it names it; a name Windows would change (a
-  part ending in a dot or a space) is left in place.
+  A stopped move is reported as unconfirmed, since the item may already be in the Bin (`docs/RETENTION.md` rule 2
+  now says so). An item counts as recycled only when the Bin's own record of it names it; a name Windows would
+  change (a part ending in a dot or a space) is left in place.
 - Housekeep recycles one item at a time through the Windows shell and checks where each item landed. It no longer
   asks for the Recycle Bin's size and item count first: a full bin empties its oldest items, as Windows always does.
   One housekeep worker runs per install. Only background work (the session sweep and the daily run) runs under the
