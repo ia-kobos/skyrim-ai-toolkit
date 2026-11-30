@@ -10,3 +10,15 @@ _mod.ROOT_SET = "spaces"
 _spec.loader.exec_module(_mod)
 assert " " in _mod.ROOT and " " in _mod.CONFIG
 globals().update({k: v for k, v in vars(_mod).items() if k.startswith("test_")})
+
+
+
+# Named here as well (not only copied in above), so the mutation inventory finds the symbols its twins select: these
+# two checks are the ones that only a root with spaces can fail.
+@_mod.pytest.mark.parametrize("cwd", _mod.CWDS)
+def test_a_root_in_a_here_string_value_is_move_root(cwd):
+    _mod.test_a_root_in_a_here_string_value_is_move_root(cwd)
+
+
+def test_an_empty_value_beside_a_relative_root_name_is_move_root():
+    _mod.test_an_empty_value_beside_a_relative_root_name_is_move_root()
