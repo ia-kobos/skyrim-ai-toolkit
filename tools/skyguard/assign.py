@@ -528,11 +528,37 @@ def _continued(text: str, at: int) -> bool:
     return text.startswith("|", j) or text.startswith("<#", j)
 
 
+# Review of 3d0de03: another splat in the command can hand a call a common variable parameter whose key is no literal
+# `@{}` key (`$q="OutVariable=p" | ConvertFrom-StringData`, ``@{"Out`Variable"='p'}``, `$q.Item('OutVariable')='p'`,
+# ConvertFrom-Json -AsHashtable, ...), and so write $name without spelling it. Every OTHER unquoted splat word must be
+# a plainly named, certain literal table (_ps_table) with no variable-writing key, or $name is not certain.
+_PS_SPLAT_USE = re.compile("(?:^|(?<=[\\s;|&(,=]))@(?![({\\s" + _SQ + _DQ + "])([^\\s;|&(),]{1,256})")
+_PLAIN_NAME = re.compile(_IDENT)
+
+
 @functools.lru_cache(maxsize=256)
 def ps_splat(text: str, name: str) -> Optional[Dict[str, str]]:
     """{key (lower case): value} of the literal hashtable `$name = @{...}` the command certainly assigns, for a
-    PowerShell splat `@name`; None when that is not certain (see above). Linear: one pass over the hashtable. Cached
-    (review L2: two rules ask for each mover); callers must not change the dict it returns."""
+    PowerShell splat `@name`; None when that is not certain (see above). Cached (review L2: two rules ask for each
+    mover); callers must not change the dict it returns."""
+    table = _ps_table(text, name)
+    if table is None:
+        return None
+    for m in _PS_SPLAT_USE.finditer(text):
+        other = m.group(1)
+        if other.lower() == name.lower():
+            continue
+        if not _PLAIN_NAME.fullmatch(other):
+            return None                                 # `@q.x`, `@global:q`, `@\u00e4`: a splat this reader cannot read
+        # A certain table never holds a variable-writing key: poisoned() (inside _ps_table) refuses any such key
+        # of a `@{}` table, so the other table's being certain is the whole test.
+        if _ps_table(text, other) is None:
+            return None
+    return table
+
+
+def _ps_table(text: str, name: str) -> Optional[Dict[str, str]]:
+    """ps_splat's own reading of `$name = @{...}`, without the other-splat check. Linear: one pass over the table."""
     if not name or poisoned(text, "powershell"):
         return None
     if write_counts(normalize(text)).get(name.lower(), 0) != 1:

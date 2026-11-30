@@ -9519,6 +9519,13 @@ _GMS += [
     ('tools/skyguard/writes.py', '    return list(dict.fromkeys((command, joined, _ESCAPED.sub("", joined))))\n', '    return list(dict.fromkeys((command, joined)))\n',
      'tests/test_guard_move_splat.py::test_a_glued_or_escaped_relative_value_from_inside_is_move_root', 'gms-fail-closed-decodes-escapes'),
 ]
+# Review of 3d0de03: every other splat must be a certain literal table that writes no variable.
+_GMS += [
+    ('tools/skyguard/assign.py', '            return None                                 # `@q.x`, `@global:q`, `@\\u00e4`: a splat this reader cannot read\n', '            continue\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_needs_every_other_splat_certain_and_writing_no_variable', 'gms-other-splat-plainly-named'),
+    ('tools/skyguard/assign.py', '        if _ps_table(text, other) is None:\n', '        if False:\n',
+     'tests/test_guard_move_splat.py::test_ps_splat_needs_every_other_splat_certain_and_writing_no_variable', 'gms-other-splat-certain-table'),
+]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _GMS]
 _BS2 = [
     ('tools/skyguard/mcp_rules.py', '        for c in _absolute_candidates(text):', '        for c in [text]:',

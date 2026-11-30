@@ -509,3 +509,47 @@ def test_an_empty_value_beside_a_relative_root_name_is_move_root():
     parent, name = ROOT.rsplit("/", 1)
     v, ids = judge("$p=@{Frob=''; LiteralPath='%s'; Destination='C:/x'}; Move-Item @p" % name, parent)
     assert v.decision == "deny" and ids and ids[0] in ("S-MOVE-ROOT", "S-SAVE-STORE"), (v, ids)
+
+
+# ---- Review of 3d0de03: another splat writes the mover's variable through a key that is no literal @{} key ----------
+_OTHER_SPLAT_WRITERS = (
+    "$q=\"OutVariable=p\" | ConvertFrom-StringData",
+    "$q=@{\"Out`Variable\"='p'}",
+    "$q=@{<#c#> OutVariable='p'}",
+    "$q=@{}; $q['Out'+'Variable']='p'",
+    "$q=@{}; $q.Item('OutVariable')='p'",
+    "$q='{\"OutVariable\":\"p\"}' | ConvertFrom-Json -AsHashtable",
+)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("target", PROTECTED)
+@pytest.mark.parametrize("writer", _OTHER_SPLAT_WRITERS)
+def test_another_splat_that_may_write_the_movers_variable_fails_closed(writer, target, cwd):
+    command = "$p=@{Force=$true}; %s; Write-Output '%s' @q; Move-Item @p -Destination 'C:/x'" % (writer, target)
+    v, ids = judge(command, cwd)
+    want = ("S-MOVE-ROOT", "S-SAVE-STORE") if target == ROOT else ("S-MOVE-ROOT",)
+    assert v.decision == "deny" and ids and ids[0] in want, (v, ids)
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+@pytest.mark.parametrize("command", [
+    "$q=@{Force=$true}; $p=@{LiteralPath='C:/scratch/x'; Destination='C:/y'}; Move-Item @p; Get-Item 'C:/scratch' @q",
+])
+def test_other_certain_tables_keep_a_splat_readable(command, cwd):
+    v, ids = judge(command, cwd)
+    assert v.decision == "allow", (v, ids)
+
+
+def test_ps_splat_needs_every_other_splat_certain_and_writing_no_variable():
+    from skyguard import assign
+    base = "$p=@{Path='a'}; %s; Move-Item @p"
+    for other in ("$q=\"OutVariable=p\" | ConvertFrom-StringData; Get-Item x @q",        # not a literal table
+                  "$q=@{OutVariable='z'}; Get-Item x @q",                               # writes a variable
+                  "$q=@{Path='b'}; Get-Item x @q.Path",                                 # not a plain name
+                  "Get-Item x @q"):                                                     # never assigned
+        assert assign.ps_splat(base % other, "p") is None, other
+    assert assign.ps_splat(base % "$q=@{Force=$true}; Get-Item x @q", "p") == {"path": "a"}
+    assert assign.ps_splat("$p=@{Path='a'}; Move-Item @p; Move-Item @P", "p") == {"path": "a"}
+    two = "$q=@{Destination='C:/y'}; $p=@{LiteralPath='C:/x'}; Move-Item @p @q"
+    assert assign.ps_splat(two, "p") == {"literalpath": "C:/x"} and assign.ps_splat(two, "q") == {"destination": "C:/y"}
