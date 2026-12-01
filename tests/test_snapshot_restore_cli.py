@@ -40,9 +40,24 @@ def cli_run(inst, *args):
 
 
 def take_all(inst, command="make"):
-    """One script snapshot and one config snapshot, the way the hooks take them."""
-    snapshot.run(str(inst.game), command, False, inst.audit)
+    """One complete script snapshot and one config snapshot. The script baseline gets the session-start box, not a
+    tool call's CALL_BOX: on a loaded machine a tool call's box can end after the first file, which writes a PARTIAL
+    baseline without a.pex (issue #32, reproduced), and these tests restore from the snapshot."""
+    snapshot.take(str(inst.game), inst.audit, command, box=snapshot.BASELINE_BOX)
     inst.run(command)
+
+
+def test_take_all_snapshots_every_script_even_when_the_machine_is_slow(inst, monkeypatch):
+    """#32: every clock read 1 s later, so a tool call's 0.25 s box ends after one file."""
+    import itertools
+    tick = itertools.count(0, 1.0)
+    with monkeypatch.context() as m:
+        m.setattr(snapshot.time, "monotonic", lambda: next(tick))
+        take_all(inst)
+    (only,) = ids(inst, "scripts")
+    put(inst.game / "Data" / "Scripts" / "a.pex", b"broken experiment")
+    rc, text = cli_run(inst, "restore", only, "--path", "Data/Scripts/a.pex", "--in-place")
+    assert rc == 0, text
 
 
 def ids(inst, kind):
