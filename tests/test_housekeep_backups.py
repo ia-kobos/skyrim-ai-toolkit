@@ -250,6 +250,64 @@ def test_explicit_prune_keeps_shared_archives_until_all_restore_points_retire(se
     assert {r['state'] for r in b.review(cfg)} == {'retired'}
 
 
+def _retire_first(cfg, rows):
+    record = json.loads(Path(rows[0]['receipt']).read_text())
+    cfg['backup_archive']['obsolete'] = {record['id']: dict(basis='operator-confirmed-obsolete',
+                                                            reason='reviewed disposition', evidence='receipt A')}
+    doc = b.prune_plan(cfg)
+    b.prune(doc, cfg, b.digest(doc))
+    return record
+
+
+def _recreate(source, name, days):
+    d = source/name
+    d.mkdir()
+    (d/'script.py').write_bytes(b'rollback source\n')
+    stamp = time.time()-days*b.DAY
+    os.utime(d/'script.py', (stamp, stamp))
+    os.utime(d, (stamp, stamp))
+    return d
+
+
+def test_a_folder_like_a_retired_backup_is_kept_local_never_archived_as_retired(setup):
+    """Same name and same content as a backup whose archive was retired as obsolete gives the same record id. The
+    old receipt must not be reused: the new copy would read as retired, restore would refuse it, and the next prune
+    could recycle its archive. It is kept local and says why."""
+    source, cfg, rows = archived(setup)
+    record = _retire_first(cfg, rows)
+    again = _recreate(source, Path(record['source']).name, 80)
+    doc = b.plan(cfg)
+    assert str(again) not in {a['path'] for a in doc['actions']}
+    assert any(k['path'] == str(again) and 'retired' in k['reason'] for k in doc['kept'])
+
+
+def test_a_pending_retirement_also_keeps_its_twin_local(tmp_path):
+    """A prune interrupted between the recycle and the tombstone leaves only the .pending marker."""
+    files = [dict(path='a.txt', bytes=1, sha256='0' * 64)]
+    source = tmp_path/'backups'/'gen'
+    assert b.retired_twin(tmp_path, source, files) == ''
+    rid = b.digest(dict(source=str(source), files=files))
+    (tmp_path/'retired').mkdir()
+    (tmp_path/'retired'/(rid + '.pending')).write_text('{}', encoding='utf-8')
+    assert 'retired' in b.retired_twin(tmp_path, source, files)
+
+
+def test_apply_refuses_a_retired_backups_twin_even_from_an_older_plan(setup):
+    source, cfg, rows = archived(setup)
+    before = b.plan(cfg)                       # nothing left to archive; build the action as a plan from before would
+    record = _retire_first(cfg, rows)
+    again = _recreate(source, Path(record['source']).name, 80)
+    snap = b.inventory(again)
+    action = dict(path=str(again), source=str(source), purpose='rollback history', files=snap['files'],
+                  bytes=sum(f['bytes'] for f in snap['files']), object_id=b.digest(snap['files']),
+                  newest=snap['newest'], last_read=snap['last_read'])
+    doc = dict(before, actions=[action], local_reserves={str(source): [str(source/'new')]},
+               config_sha256=b.digest(b.settings(cfg)))
+    with pytest.raises(b.Refused, match='retired'):
+        b.apply(doc, cfg, setup[2], b.digest(doc))
+    assert again.is_dir()
+
+
 def test_restore_receipt_cannot_escape_vault(setup):
     _, cfg, rows = archived(setup)
     record = json.loads(Path(rows[0]['receipt']).read_text())

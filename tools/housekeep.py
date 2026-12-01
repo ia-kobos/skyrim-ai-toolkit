@@ -462,7 +462,14 @@ def live_state_tokens(cfg) -> set:
             continue
         m = re.search(r"^## Live state.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
         if m:
-            toks |= {t.replace("\\", "/").rstrip("/").lower() for t in re.findall(r"`([^`\n]+)`", m.group(1))}
+            for span in re.findall(r"`([^`\n]+)`", m.group(1)):
+                toks.add(span.replace("\\", "/").rstrip("/").lower())
+                # A line often names its task only inside a command (an undo or revert line), so each path-like
+                # word of the span holds too (review 2026-11-29: such a task was not held).
+                for word in span.split():
+                    word = word.strip("\"'(),;").replace("\\", "/").rstrip("/").lower()
+                    if "/" in word:
+                        toks.add(word)
     # The block's own instructions may name a whole output root as an example; that holds no one task. A session's
     # line need not be a bullet (release review 2026-11-02: the install's block only asks for "one line per session").
     whole = {str(r).replace("\\", "/").rstrip("/").lower() for r in cfg.get("agent_output", ())}
@@ -492,7 +499,11 @@ def is_done(task: Path, idle_days: float, tokens: set, cwds: list, guard) -> str
         return "the rb ledger could not be read, so a running job may work here"
     name = task.name.lower()
     path = str(task).replace("\\", "/").lower()
+    parent = task.parent.name.lower()
+    # A path token also holds the task it starts with or names as <parent>/<task>/ (an absolute path under the task
+    # names it that way too).
     if any(t == name or path.endswith("/" + t) or t.endswith("/" + name) or (len(t) > 8 and t in path)
+           or ("/" in t and (t.startswith(name + "/") or "/{}/{}/".format(parent, name) in "/" + t + "/"))
            for t in tokens):
         return "named in the Live state block"
     k = _key(task)

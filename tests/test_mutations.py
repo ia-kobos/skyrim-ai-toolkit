@@ -9446,6 +9446,29 @@ _R431 = [
      'tests/test_housekeep_backups.py::test_where_housekeeps_reads_cannot_be_hidden_the_generation_is_kept_and_says_why', 'r431-backups-own-reads-detected'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _R431]
+
+# ---- 4.3.2: a retired backup's twin stays local; a task named inside a Live-state command is held ----
+_HB = "tests/test_housekeep_backups.py::"
+_DT = "tests/test_housekeep_archive.py::DoneTest::"
+_R432 = [
+    ('tools/housekeep_backups.py', "                    reason = retired_twin(c['destination'], p, snap['files'])\n",
+     "                    reason = ''\n",
+     _HB + 'test_a_folder_like_a_retired_backup_is_kept_local_never_archived_as_retired', 'r432-plan-keeps-retired-twin'),
+    ('tools/housekeep_backups.py', '        if twin:\n            raise Refused(twin)\n',
+     '        if False:\n            raise Refused(twin)\n',
+     _HB + 'test_apply_refuses_a_retired_backups_twin_even_from_an_older_plan', 'r432-apply-refuses-retired-twin'),
+    ('tools/housekeep_backups.py', " or (retired / (rid + '.pending')).exists():",
+     ':',
+     _HB + 'test_a_pending_retirement_also_keeps_its_twin_local', 'r432-pending-retirement-counts'),
+    ('tools/housekeep.py', '                    if "/" in word:\n                        toks.add(word)\n',
+     '                    if False:\n                        toks.add(word)\n',
+     _DT + 'test_a_task_named_inside_a_command_in_the_live_state_block_is_held', 'r432-live-words-collected'),
+    ('tools/housekeep.py', 't.startswith(name + "/") or ', '',
+     _DT + 'test_a_relative_path_starting_with_the_task_holds_it', 'r432-live-word-starts-with-task'),
+    ('tools/housekeep.py', ' or "/{}/{}/".format(parent, name) in "/" + t + "/"', '',
+     _DT + 'test_a_task_named_inside_a_command_in_the_live_state_block_is_held', 'r432-live-word-parent-task'),
+]
+MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _R432]
 # Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
 _GMS = [
     ('tools/skyguard/shellparse.py', '        out += spelled\n', '        pass\n',

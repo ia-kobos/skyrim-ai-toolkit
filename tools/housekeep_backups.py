@@ -353,6 +353,8 @@ def plan(cfg, protect=lambda p: '', now=None):
                     reason = OWN_READS_RECORDED
                 elif all(Path(f['path']).suffix.lower() in INTERMEDIATES for f in snap['files'] if not f.get('directory')):
                     reason = 'only disposable intermediates; cleanup separately, do not archive'
+                if not reason:
+                    reason = retired_twin(c['destination'], p, snap['files'])
                 if reason:
                     kept.append(dict(path=str(p), reason=reason))
                 else:
@@ -426,6 +428,9 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
             raise Refused('backup changed since plan')
         if 'last_read' not in a:
             raise Refused('plan predates the read check; plan again')
+        twin = retired_twin(dest, p, current['files'])
+        if twin:
+            raise Refused(twin)
         # Recorded read times only, never the clock: a read by anyone since the plan's look refuses.
         if current['own_reads_recorded']:
             raise Refused(OWN_READS_RECORDED)
@@ -641,6 +646,18 @@ def prune(doc, cfg, approved_sha256, recycler=None):
 
 def _pending_path(dest, record_id):
     return Path(dest) / 'retired' / (record_id + '.pending')
+
+
+def retired_twin(dest, source_path, files):
+    """Why a generation must stay local: a backup with its exact path and content was retired as obsolete (or is
+    being retired). Its record id would be that retired one's, so archiving it would reuse the retired receipt: the new
+    copy would read as retired, restore would refuse it, and a later prune could recycle its archive."""
+    rid = digest(dict(source=str(source_path), files=files))
+    retired = Path(dest) / 'retired'
+    if (retired / (rid + '.json')).exists() or (retired / (rid + '.pending')).exists():
+        return ('a backup with this exact path and content was retired as obsolete; kept local (archiving it would '
+                'reuse the retired record), decide by hand')
+    return ''
 
 
 def _write_replacing(path, value):

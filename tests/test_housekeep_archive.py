@@ -317,6 +317,38 @@ class DoneTest(Base):
             "## Next section\n- `not-live`\n", encoding="utf-8")
         self.assertEqual({"souls-run", "plain-run"}, h.live_state_tokens(self.cfg))
 
+    def _live(self, line):
+        (self.d / "CLAUDE.md").write_text("## Live state\n\n" + line + "\n\n## Next\n", encoding="utf-8")
+        return h.live_state_tokens(self.cfg)
+
+    def test_a_task_named_inside_a_command_in_the_live_state_block_is_held(self):
+        """A Live-state line often names its task only inside the undo command; that still holds the task."""
+        held = self.task("gateway-run")
+        toks = self._live("- **Trial:** Undo: `python -B out/gateway-run/fateless-f0/rotation4.py revert` "
+                          "(game closed).")
+        self.assertIn("Live state", self.done(held, tokens=toks))
+
+    def test_an_absolute_task_path_inside_a_command_holds_it(self):
+        held = self.task("abs-run")
+        toks = self._live("- **Trial:** `python tools/x.py --from \"" + held.as_posix() + "\" --flag`")
+        self.assertIn("Live state", self.done(held, tokens=toks))
+
+    def test_a_relative_path_starting_with_the_task_holds_it(self):
+        held = self.task("rel-run")
+        toks = self._live("- **Trial:** revert with `python x.py rel-run/notes.md --apply`")
+        self.assertIn("Live state", self.done(held, tokens=toks))
+
+    def test_an_absolute_path_under_the_task_holds_it(self):
+        held = self.task("deep-run")
+        toks = self._live("- **Trial:** `python x.py " + held.as_posix() + "/evidence/run.json`")
+        self.assertIn("Live state", self.done(held, tokens=toks))
+
+    def test_a_command_naming_other_paths_holds_no_unrelated_task(self):
+        other = self.task("other-run")
+        toks = self._live("- **Trial:** `python tools/x.py out/gateway-run/a.json --apply` and `"
+                          + self.cfg["agent_output"][0].replace("\\", "/") + "`")
+        self.assertNotIn("Live state", self.done(other, tokens=toks))
+
     def test_rb_cwd_blocks(self):
         t = self.task()
         self.assertIn("rb job", self.done(t, cwds=[h._key(t / "build")]))
