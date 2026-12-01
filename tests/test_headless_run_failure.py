@@ -14,12 +14,12 @@ def _fail_first_wait(mod, error, before_raise=lambda: None):
     real = mod.wait_until_exited
     calls = []
 
-    def wait(games, port, deadline=None):
+    def wait(games, port, deadline=None, tick=None):
         calls.append(deadline)
         if len(calls) == 1:                      # run's own wait for the game; stop's waits are real
             before_raise()
             raise error
-        return real(games, port, deadline=deadline)
+        return real(games, port, deadline=deadline, tick=tick)
     mod.wait_until_exited = wait
 
 

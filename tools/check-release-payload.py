@@ -112,6 +112,7 @@ CORE_REQUIRED = (
     "tools/bench-vr.py",
     "tools/vr-headless.sh",
     "tools/vr-headless.py",
+    "tools/skyrimnet_db_guard.py",
     "tools/vr_background_desktop.py",
     "tools/vr-emu-driver/fetch.py",
     "tools/resaver-cli.sh",

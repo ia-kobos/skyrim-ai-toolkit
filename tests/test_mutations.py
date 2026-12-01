@@ -9486,6 +9486,47 @@ _R432 = [
      _DT + 'test_a_task_named_inside_a_command_in_the_live_state_block_is_held', 'r432-live-word-parent-task'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _R432]
+
+# ---- 4.3.2: vr-headless keeps a test run from changing SkyrimNet's databases ----
+_VH, _DBT = "tools/vr-headless.py", "tests/test_vr_headless_skyrimnet_db.py::"
+_R432_DB = [
+    (_VH, '    skyrimnet_db = skyrimnet_db_guard.take(p["game"], state_dir() / "skyrimnet-db-store", game_idle)\n',
+     '    skyrimnet_db = None\n',
+     _DBT + 'test_a_session_puts_every_database_back_byte_for_byte', 'db-backup-taken-at-on'),
+    (_VH, '    db_result = skyrimnet_db_step(st, skyrimnet_db)\n', '    db_result = None\n',
+     _DBT + 'test_a_session_puts_every_database_back_byte_for_byte', 'db-restored-at-off'),
+    (_VH, '    if running:\n        raise Refused("{} is running; SkyrimNet', '    if False:\n        raise Refused("{} is running; SkyrimNet',
+     _DBT + 'test_nothing_starts_while_the_game_runs', 'db-never-beside-the-game'),
+    (_VH, '    return checked > 0\n', '    return False\n',
+     _DBT + 'test_a_late_change_is_restored_while_the_headless_setup_stayed_in_place', 'db-intact-setup-vouches'),
+    (_VH, '        if (sha(live) if live.is_file() else None) != e["applied_sha256"]:\n            return False\n',
+     '        if False:\n            return False\n',
+     _DBT + 'test_play_after_vr_was_repaired_by_hand_is_held_and_vr_is_still_restored', 'db-repaired-vr-not-intact'),
+    (_VH, '    if db_pending():\n        raise Refused("SkyrimNet', '    if False:\n        raise Refused("SkyrimNet',
+     _DBT + 'test_play_after_vr_was_repaired_by_hand_is_held_and_vr_is_still_restored', 'db-on-refuses-while-pending'),
+    (_VH, '        return 4\n', '        return 0\n',
+     _DBT + 'test_play_after_vr_was_repaired_by_hand_is_held_and_vr_is_still_restored', 'db-hold-exits-4'),
+    (_VH, '    except (Refused, ProcessReadError, OSError, RuntimeError) as e:\n        reason = "SkyrimNet',
+     '    except ():\n        reason = "SkyrimNet',
+     _DBT + 'test_a_failure_is_held_never_lost_and_vr_is_still_restored', 'db-failure-becomes-pending'),
+    (_VH, '        if now != pending.get("state"):\n', '        if False:\n',
+     _DBT + 'test_restore_after_a_hold_never_undoes_newer_play_without_saying_so', 'db-newer-play-refused-once'),
+    (_VH, '        if pending.get("restoring"):\n', '        if False:\n',
+     _DBT + 'test_keep_is_refused_after_an_interrupted_forced_restore', 'db-keep-after-interrupt-refused'),
+    (_VH, '    _check_record(record)\n', '',
+     _DBT + 'test_a_pending_decision_names_only_this_installs_folder_and_store', 'db-pending-record-checked'),
+    (_VH, '        if seen.get("since") == st.get("since"):\n', '        if True:\n',
+     _DBT + 'test_a_sighting_counts_only_for_its_own_session', 'db-sighting-own-session'),
+    (_VH, '        if tick:\n            tick()\n', '        pass\n',
+     _DBT + 'test_the_exit_wait_records_sightings_while_the_game_runs', 'db-exit-wait-ticks'),
+    (_VH, '        note_game_seen(since)                     # an exit this run waited for', '        pass  #',
+     _DBT + 'test_a_full_run_records_sightings_until_the_exit_and_puts_the_database_back', 'db-run-exit-sighting'),
+    (_VH, '        note_game_seen(st.get("since"))             # it runs now', '        pass  #',
+     _DBT + 'test_an_orderly_stop_records_a_sighting_before_and_after_the_quit', 'db-stop-sighting-before'),
+    ('tools/skyrimnet_db_guard.py', '    idle()  # a game that started while this copied', '    pass  #',
+     _DBT + 'test_a_game_that_starts_during_the_backup_starts_nothing', 'db-second-idle-in-take'),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-" + m[4]) for m in _R432_DB]
 # Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
 _GMS = [
     ('tools/skyguard/shellparse.py', '        out += spelled\n', '        pass\n',

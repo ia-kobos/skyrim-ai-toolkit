@@ -121,6 +121,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import skyrim_paths  # noqa: E402
+import skyrimnet_db_guard  # noqa: E402  (beside this file)
 from vr_background_desktop import LaunchIdentityError  # noqa: E402
 
 DEFAULT_DIR = skyrim_paths.TOOLKIT_ROOT / ".claude" / "backups" / "vr-headless"
@@ -135,6 +136,9 @@ VR_NAMES = GAME_NAMES + ("vrserver", "vrmonitor", "vrcompositor", "steamvr_room_
 STEAM_NAMES = ("steam", "steamwebhelper")
 IDENTITY = ("Id", "ProcessName", "Path", "StartTime")
 STEAMVR_APPID = "250820"
+DB_PENDING = "skyrimnet-db-pending.json"   # a held SkyrimNet database decision; `on` refuses while it exists
+GAME_SEEN = "skyrimnet-game-seen.json"    # the last time this session's game was known to run
+SEEN_EVERY_S = 30
 EXIT_MISSES = 3           # consecutive process reads without the owned game ...
 EXIT_WINDOW = 5.0         # ... spanning at least this many seconds, before DevBench and the handle are asked
 QUIT_WAIT = 120.0         # how long `stop` waits for a quit-safe (advancing, not loading) game
@@ -542,12 +546,15 @@ class ExitWatch:
         return True
 
 
-def wait_until_exited(games, port: int, deadline=None) -> bool:
-    """True once every game in `games` is robustly gone; False at `deadline` (None = wait as long as it runs)."""
+def wait_until_exited(games, port: int, deadline=None, tick=None) -> bool:
+    """True once every game in `games` is robustly gone; False at `deadline` (None = wait as long as it runs). `tick`
+    is called once per check while the game still runs."""
     watch = ExitWatch(games, port)
     while not watch.gone():
         if deadline is not None and time.monotonic() > deadline:
             return False
+        if tick:
+            tick()
         time.sleep(1)
     return True
 
@@ -736,6 +743,198 @@ def owned_running(st) -> list:
     return [o for o in owned if still_alive(o, port)]
 
 
+# --------------------------------------------------------------------------- SkyrimNet database
+# A test game loads a copy of a real save, and SkyrimNet opens the database for that save's ID, so a test can add or
+# delete the player's memories. `on` backs SkyrimNet's database folder up before anything changes, and `off` puts it
+# back once the game has exited. Without SkyrimNet nothing here runs. The files are copied, never opened by SQLite,
+# and only while the game is closed (skyrimnet_db_guard.py).
+
+def game_idle() -> None:
+    """Raise while the game or its loader runs: SkyrimNet's database is never copied or replaced beside the game."""
+    running = sorted({x["ProcessName"] for x in read_processes() if x["ProcessName"] in GAME_NAMES})
+    if running:
+        raise Refused("{} is running; SkyrimNet's database is only copied or put back while the game is "
+                      "closed".format(", ".join(running)))
+
+
+def note_game_seen(since) -> None:
+    """Record that this session's game ran until now (read back by game_last_seen). Never raises: a missed sighting
+    only makes a later hold stricter, and must not stop a healthy test."""
+    try:
+        write_text_atomic(state_dir() / GAME_SEEN, json.dumps({"since": since, "at": time.time()}) + "\n")
+    except OSError:
+        pass
+
+
+def game_last_seen(st) -> float:
+    """The latest time this session's game is known to have run: a sighting while `run` waited, an exit `run` or
+    `stop` saw, or (neither) the backup itself. An unreadable or foreign sighting counts as none: the stricter answer."""
+    times = [st["skyrimnet_db"]["taken_at"]]
+    try:
+        seen = json.loads((state_dir() / GAME_SEEN).read_text(encoding="utf-8"))
+        if seen.get("since") == st.get("since"):
+            times.append(seen.get("at"))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return max(t for t in times if isinstance(t, (int, float)))
+
+
+def session_intact(st) -> bool:
+    """True while every file `on` changed still holds what `on` wrote, so normal VR play was impossible since then and
+    whatever changed SkyrimNet's database was the test. SteamVR rewrites steamvr.vrsettings when it exits, so after a
+    run this is usually False, and the game sightings decide instead."""
+    checked = 0
+    for e in st.get("files", []):
+        if "applied_sha256" not in e:
+            continue
+        live = Path(e["path"])
+        if (sha(live) if live.is_file() else None) != e["applied_sha256"]:
+            return False
+        checked += 1
+    return checked > 0
+
+
+def db_pending():
+    try:
+        return json.loads((state_dir() / DB_PENDING).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def _db_state_or_none(record):
+    """The database folder's current hashes, read only while the game is closed; None when that cannot be done (a
+    later decision then refuses once, the stricter answer)."""
+    try:
+        game_idle()
+        return skyrimnet_db_guard.state(record)
+    except (Refused, ProcessReadError, OSError):
+        return None
+
+
+def _write_db_pending(st, reason, restoring):
+    write_text_atomic(state_dir() / DB_PENDING, json.dumps(
+        {"since": st.get("since"), "record": st["skyrimnet_db"], "reason": reason, "restoring": bool(restoring),
+         "state": _db_state_or_none(st["skyrimnet_db"])}, indent=2) + "\n")
+
+
+def _stamp() -> str:
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+
+def skyrimnet_db_step(st, choice=None):
+    """Put SkyrimNet's database back, or keep it on the user's answer. Runs BEFORE the VR files go back, while
+    session_intact can still vouch for the test; VR is restored whatever happens here. A late change it cannot
+    attribute to the test (Held), or any failure, becomes a pending decision: `on` refuses until the user answers."""
+    db = st.get("skyrimnet_db")
+    if not db or "skyrimnet_db_result" in st:
+        return st.get("skyrimnet_db_result")
+    if choice == "keep" and st.get("skyrimnet_db_restoring"):
+        raise Refused("an earlier restore of SkyrimNet's database was interrupted, so its files may not belong "
+                      "together; run `off` without --skyrimnet-db keep")
+    kept = state_dir() / st["since"] / ("skyrimnet-db-after-" + _stamp())
+
+    def mark():
+        st["skyrimnet_db_restoring"] = True
+        save_state(st)
+    try:
+        if choice == "keep":
+            result = skyrimnet_db_guard.keep(db, kept, game_idle)
+        else:
+            result = skyrimnet_db_guard.restore(db, kept, game_idle, last_seen=game_last_seen(st),
+                                                force=(choice == "restore"), session_intact=session_intact(st),
+                                                on_first_change=mark)
+    except skyrimnet_db_guard.Held as held:
+        result = {"held": True, "reason": str(held), "late": held.late}
+        _write_db_pending(st, str(held), st.get("skyrimnet_db_restoring"))
+    except (Refused, ProcessReadError, OSError, RuntimeError) as e:
+        reason = "SkyrimNet's database was not put back ({}: {})".format(type(e).__name__, e)
+        result = {"held": True, "failed": True, "reason": reason}
+        _write_db_pending(st, reason, st.get("skyrimnet_db_restoring"))
+    st.pop("skyrimnet_db_restoring", None)
+    st["skyrimnet_db_result"] = result
+    save_state(st)
+    return result
+
+
+def _check_record(record):
+    """A pending record may only name this install's SkyrimNet folder and this tool's own backup store."""
+    if Path(record["folder"]).resolve() != (paths()["game"] / skyrimnet_db_guard.DB_DIR).resolve():
+        raise Refused("the pending SkyrimNet decision names another folder: {}".format(record["folder"]))
+    store = Path(record["store"]).resolve()
+    if store != (state_dir() / "skyrimnet-db-store").resolve():
+        raise Refused("the pending SkyrimNet decision names another backup store: {}".format(record["store"]))
+
+
+def decide_pending_db(choice):
+    """Apply the user's answer to a held database (`off --skyrimnet-db keep|restore` with no session open)."""
+    pending = db_pending()
+    if not pending:
+        if choice:
+            raise Refused("no SkyrimNet database decision is pending")
+        return None
+    if not choice:
+        return {"held": True, "reason": pending["reason"]}
+    record = pending["record"]
+    _check_record(record)
+    kept = state_dir() / ("skyrimnet-db-decision-" + _stamp())
+    if choice == "keep":
+        if pending.get("restoring"):
+            raise Refused("an earlier restore of SkyrimNet's database was interrupted, so its files may not belong "
+                          "together; run `off --skyrimnet-db restore` again")
+        result = skyrimnet_db_guard.keep(record, kept, game_idle)
+    else:
+        game_idle()
+        now = skyrimnet_db_guard.state(record)
+        if now != pending.get("state"):
+            old = pending.get("state") or {}
+            since = sorted(n for n in set(now) | set(old) if now.get(n) != old.get(n))
+            reason = ("SkyrimNet's database changed after the hold was reported ({}), so restoring the pre-run copy "
+                      "would also undo that newer play. Run the same command again to restore anyway, or "
+                      "`off --skyrimnet-db keep` to keep it as it is.".format(", ".join(since) or "unknown"))
+            write_text_atomic(state_dir() / DB_PENDING, json.dumps(dict(pending, reason=reason, state=now),
+                                                                   indent=2) + "\n")
+            raise Refused(reason)
+
+        def mark():
+            write_text_atomic(state_dir() / DB_PENDING, json.dumps(dict(pending, restoring=True), indent=2) + "\n")
+        try:
+            result = skyrimnet_db_guard.restore(record, kept, game_idle, force=True, on_first_change=mark)
+        except Exception:
+            # Partway or not at all: record what the folder holds now, so a retry still notices later play.
+            after = db_pending() or pending
+            try:
+                write_text_atomic(state_dir() / DB_PENDING, json.dumps(
+                    dict(after, state=_db_state_or_none(record)), indent=2) + "\n")
+            except OSError:
+                pass  # silent-ok: the old state stays, the stricter answer
+            raise
+    decided = state_dir() / ("skyrimnet-db-decided-" + _stamp() + ".json")
+    write_text_atomic(decided, json.dumps(dict(pending, choice=choice, result=result), indent=2) + "\n")
+    os.replace(str(state_dir() / DB_PENDING), str(decided.with_suffix(".pending.json")))   # kept, never deleted
+    return {"choice": choice, "result": result}
+
+
+def report_db(result) -> int:
+    """Print what happened to SkyrimNet's database; 4 when a decision is waiting for the user, else 0."""
+    if not result:
+        return 0
+    if result.get("held"):
+        print("SKYRIMNET DATABASE NOT RESTORED: {}\nVR is back to normal. Decide with `vr-headless off "
+              "--skyrimnet-db restore` (put the pre-run copy back) or `--skyrimnet-db keep` (keep it as it is); "
+              "`on` refuses until then.".format(result["reason"]), file=sys.stderr)
+        return 4
+    if result.get("unchanged"):
+        print("SkyrimNet database: unchanged by the run")
+    elif result.get("kept_current"):
+        print("SkyrimNet database: kept as it is (a copy of what differs from the pre-run backup is in {})".format(
+            result.get("copy")))
+    elif result.get("restored"):
+        print("SkyrimNet database: pre-run copy put back; what the run left is kept in {}".format(result.get("kept")))
+    elif result.get("result"):
+        return report_db(result["result"])
+    return 0
+
+
 # --------------------------------------------------------------------------- commands
 
 def cmd_on(force=False, park=False) -> int:
@@ -748,6 +947,9 @@ def cmd_on(force=False, park=False) -> int:
         return 0
     if st:
         raise Refused("a state file from an unfinished run exists ({}): run `off` first".format(state_dir() / "state.json"))
+    if db_pending():
+        raise Refused("SkyrimNet's database from an earlier run is waiting for your decision ({}): run `off "
+                      "--skyrimnet-db restore` or `off --skyrimnet-db keep` first".format(state_dir() / DB_PENDING))
     for k in ("live_dll", "valve_dll", "vrsettings", "null_driver"):
         if not p[k].is_file():
             raise Refused("{} not found: {}".format(k.replace("_", " "), p[k]))
@@ -759,6 +961,9 @@ def cmd_on(force=False, park=False) -> int:
         raise Refused("{} already forces or enables the null driver, so `off` would restore a headless setup. Put "
                       "SteamVR back on your headset's driver first (SteamVR settings, or remove the driver_null / "
                       "forcedDriver entries), then run `on`.".format(p["vrsettings"]))
+    # Before any change: a test game can add or delete the player's SkyrimNet memories. A failed backup, or a game
+    # that is running, raises here, so nothing starts. None when SkyrimNet is not installed.
+    skyrimnet_db = skyrimnet_db_guard.take(p["game"], state_dir() / "skyrimnet-db-store", game_idle)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     bdir = state_dir() / stamp
     swap = is_opencomposite(p["live_dll"])
@@ -778,6 +983,8 @@ def cmd_on(force=False, park=False) -> int:
             entries.append({"path": str(plugin), "backup": str(bdir / "parked" / name),
                             "sha256": backup(plugin, bdir / "parked" / name), "applied_sha256": None, "park": True})
     state = {"mode": "backed-up", "since": stamp, "game": str(p["game"]), "swapped_dll": swap, "files": entries}
+    if skyrimnet_db:
+        state["skyrimnet_db"] = skyrimnet_db
     save_state(state)                              # recorded BEFORE the first change
     try:
         if controls_entry:
@@ -812,14 +1019,22 @@ def cmd_on(force=False, park=False) -> int:
     state["mode"] = "on"
     save_state(state)
     print("HEADLESS ON. `run`/`launch` start SteamVR and the game (or start them yourself). `off` puts it all back.")
+    if skyrimnet_db:
+        print("  SkyrimNet database backed up ({} file(s)); `off` puts it back".format(len(skyrimnet_db["files"])))
     return 0
 
 
-def cmd_off() -> int:
+def cmd_off(skyrimnet_db=None) -> int:
+    """skyrimnet_db: None (restore SkyrimNet's database; held for the user when it may hold their own play), or the
+    user's answer to a hold: "restore" (put the pre-run copy back) or "keep" (keep it as it is)."""
+    if skyrimnet_db not in (None, "restore", "keep"):
+        raise Refused("--skyrimnet-db takes restore or keep")
     st = load_state()
     if not st:
-        print("nothing to restore: no headless state is recorded ({})".format(state_dir() / "state.json"))
-        return 0
+        decision = decide_pending_db(skyrimnet_db)
+        if decision is None:
+            print("nothing to restore: no headless state is recorded ({})".format(state_dir() / "state.json"))
+        return report_db(decision)
     try:
         alive = owned_running(st)
     except ProcessReadError as e:
@@ -843,6 +1058,7 @@ def cmd_off() -> int:
                           "`stop` cannot terminate observed-only or unowned processes")
         raise Refused("the session's {} still running; restoring files under it would break it. Use `stop` (or close "
                       "them), then `off`".format(", ".join(sorted({x["ProcessName"] for x in alive})) + " is"))
+    db_result = skyrimnet_db_step(st, skyrimnet_db)
     entries = list(st.get("files", [])) + emu_entries(st)
     problems = restore_entries(entries)
     if problems:
@@ -854,7 +1070,7 @@ def cmd_off() -> int:
     print("HEADLESS OFF. {} file(s) restored, every hash verified (steamvr.vrsettings, openvr_api.dll{}{}).".format(
         len(entries), ", parked plugins" if any(e.get("park") for e in entries) else "",
         ", the emulator swap" if emu_entries(st) else ""))
-    return 0
+    return report_db(db_result)
 
 
 def emu_package():
@@ -1164,6 +1380,7 @@ def stop_owned(st) -> dict:
               not any(same_process(g, o) for g in games) and still_alive(o, port)]
     skyrim = [g for g in games if g["ProcessName"] == "SkyrimVR"]
     if skyrim:
+        note_game_seen(st.get("since"))             # it runs now, so SkyrimNet changes until here are the test's
         watch, deadline = ExitWatch(skyrim, port), time.monotonic() + QUIT_WAIT
         while True:
             if quit_safe(skyrim[0]["Id"], port):
@@ -1172,6 +1389,7 @@ def stop_owned(st) -> dict:
                 if not wait_until_exited(skyrim, port, deadline=time.monotonic() + 90):
                     raise Refused("the owned game has not exited after the quit command; the session is kept and no "
                                   "live file was restored")
+                note_game_seen(st.get("since"))     # an exit waited for: the game ran until now
                 break
             if watch.gone():
                 break                                           # it exited by itself while we waited
@@ -1280,7 +1498,14 @@ def cmd_run(desktop, park=False, emu=False, force=False) -> int:
         games = [x for x in session["processes"] if x["ProcessName"] == "SkyrimVR"]
         if not games:
             raise Refused("the launch did not record the game's identity")
-        wait_until_exited(games, session.get("port", 8921))
+        since, last = load_state().get("since"), [0.0]
+
+        def seen():                               # the game still runs: a later SkyrimNet change may be the test's
+            if time.monotonic() - last[0] >= SEEN_EVERY_S:
+                note_game_seen(since)
+                last[0] = time.monotonic()
+        wait_until_exited(games, session.get("port", 8921), tick=seen)
+        note_game_seen(since)                     # an exit this run waited for: the game ran until now
         print("the owned game has exited; restoring")
     except BaseException as e:
         error = e
@@ -1326,6 +1551,12 @@ def cmd_status() -> int:
         if s.get("observed_runtime"):
             print("session   : observed-only SteamVR (close manually before restoration): {}".format(
                 ", ".join(str(x["Id"]) for x in s["observed_runtime"])))
+    pending = db_pending()
+    if pending:
+        print("SkyrimNet: database decision pending ({}); `off --skyrimnet-db restore` or `keep`".format(
+            pending.get("reason")))
+    elif st and st.get("skyrimnet_db"):
+        print("SkyrimNet: database backed up at `on` ({} file(s))".format(len(st["skyrimnet_db"]["files"])))
     try:
         emu_package()
         fetched = "fetched, pinned v2.0.1 verified"
@@ -1336,7 +1567,8 @@ def cmd_status() -> int:
 
 
 USAGE = ("usage: vr-headless {status | run --desktop background|current [--park] [--emu] [--force] | "
-         "on [--force] [--park] | launch --desktop background|current | stop | off | emu on|off}")
+         "on [--force] [--park] | launch --desktop background|current | stop | off [--skyrimnet-db restore|keep] | "
+         "emu on|off}")
 
 
 def main(argv) -> int:
@@ -1348,6 +1580,8 @@ def main(argv) -> int:
             return cmd_on(force="--force" in args, park="--park" in args)
         if args == ["off"]:
             return cmd_off()
+        if len(args) == 3 and args[:2] == ["off", "--skyrimnet-db"] and args[2] in ("restore", "keep"):
+            return cmd_off(args[2])
         if args == ["stop"]:
             return cmd_stop()
         if args[0] == "emu" and len(args) == 2:

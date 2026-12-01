@@ -215,6 +215,8 @@ BREAKS = {
     "nexus-render-missing": (lambda r: (r / "tools" / "nexus-render.py").unlink(), "tools/nexus-render.py present"),
     "bench-vr-missing": (lambda r: (r / "tools" / "bench-vr.py").unlink(), "tools/bench-vr.py present"),
     "vr-headless-missing": (lambda r: (r / "tools" / "vr-headless.py").unlink(), "tools/vr-headless.py present"),
+    "skyrimnet-db-guard-missing": (lambda r: (r / "tools" / "skyrimnet_db_guard.py").unlink(),
+                                   "tools/skyrimnet_db_guard.py present"),
     "emu-build-shipped": (_mkdir("tools/vr-emu-driver/build"), "tools/vr-emu-driver/build NOT shipped"),
     "emu-work-shipped": (_mkdir("tools/vr-emu-driver/work"), "tools/vr-emu-driver/work NOT shipped"),
     # v4.0.0 ReSaver Plus: text only, the tested patch set, its Apache-2.0 notices, and none of the dev install's
