@@ -51,7 +51,9 @@ separate restore receipts and purposes. Each planned generation shows `bytes`
 (what is archived) and `frees_bytes` (what retiring it can free): a file that
 another hard link also holds, such as an unchanged file a backup tool linked
 between generations, stays on disk through its other name, so it is left out
-of `frees_bytes`.
+of `frees_bytes`. It is a lower bound: when every name of such a file goes
+(two names inside one generation, or siblings retired by the same plan), more
+is freed once the Recycle Bin is emptied.
 
 A generation with the exact path and content of a backup that was retired as
 obsolete is kept local and says why: it would share the retired backup's

@@ -282,6 +282,18 @@ def test_a_folder_like_a_retired_backup_is_kept_local_never_archived_as_retired(
     assert any(k['path'] == str(again) and 'retired' in k['reason'] for k in doc['kept'])
 
 
+def test_a_retired_backups_twin_stays_local_after_the_obsolete_declaration_is_removed(setup):
+    """The tombstone alone keeps the twin local: once a record is retired, its obsolete entry may be dropped from the
+    settings, and the old receipt must still not be reused."""
+    source, cfg, rows = archived(setup)
+    record = _retire_first(cfg, rows)
+    cfg['backup_archive']['obsolete'] = {}
+    again = _recreate(source, Path(record['source']).name, 80)
+    doc = b.plan(cfg)
+    assert str(again) not in {a['path'] for a in doc['actions']}
+    assert any(k['path'] == str(again) and 'retired' in k['reason'] for k in doc['kept'])
+
+
 def test_a_generation_sharing_files_by_hard_link_says_retiring_it_frees_only_its_own_bytes(setup):
     """Backup tools often hard-link unchanged files between generations. Retiring one generation then frees nothing
     for those files while a sibling still links them, so the plan must not count them as space freed."""
