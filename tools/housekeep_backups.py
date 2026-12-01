@@ -358,7 +358,10 @@ def plan(cfg, protect=lambda p: '', now=None):
                 elif all(Path(f['path']).suffix.lower() in INTERMEDIATES for f in snap['files'] if not f.get('directory')):
                     reason = 'only disposable intermediates; cleanup separately, do not archive'
                 if not reason:
-                    reason = retired_twin(c['destination'], p, snap['files'])
+                    try:
+                        reason = retired_twin(c['destination'], p, snap['files'], c['obsolete'])
+                    except OSError as exc:
+                        reason = 'could not check the vault for a retired twin: {}'.format(exc)
                 if reason:
                     kept.append(dict(path=str(p), reason=reason))
                 else:
@@ -433,7 +436,7 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
             raise Refused('backup changed since plan')
         if 'last_read' not in a:
             raise Refused('plan predates the read check; plan again')
-        twin = retired_twin(dest, p, current['files'])
+        twin = retired_twin(dest, p, current['files'], c['obsolete'])
         if twin:
             raise Refused(twin)
         # Recorded read times only, never the clock: a read by anyone since the plan's look refuses.
@@ -474,6 +477,10 @@ def apply(doc, cfg, recycler, approved_sha256, protect=lambda p: '', result=None
                       object_id=a['object_id'], files=a['files'], archive_sha256=file_hash(target),
                       archived_at=time.time(), usefulness='potentially useful; retain until proven obsolete')
         receipt = dest / 'records' / (record_id + '.json')
+        # Again here: a prune that began while the zip was written (its .pending appears now) retires this record.
+        twin = retired_twin(dest, p, a['files'], c['obsolete'])
+        if twin:
+            raise Refused(twin + '; its archive is kept, the original was not touched')
         if receipt.exists():
             old = json.loads(receipt.read_text(encoding='utf-8'))
             if any(old.get(k) != record[k] for k in ('source', 'object_id', 'files', 'archive_sha256')):
@@ -653,15 +660,17 @@ def _pending_path(dest, record_id):
     return Path(dest) / 'retired' / (record_id + '.pending')
 
 
-def retired_twin(dest, source_path, files):
-    """Why a generation must stay local: a backup with its exact path and content was retired as obsolete (or is
-    being retired). Its record id would be that retired one's, so archiving it would reuse the retired receipt: the new
-    copy would read as retired, restore would refuse it, and a later prune could recycle its archive."""
+def retired_twin(dest, source_path, files, obsolete=()):
+    """Why a generation must stay local: a backup with its exact path and content was retired as obsolete, is being
+    retired, or is declared obsolete (the next approved prune retires it). Its record id would be that one's, so
+    archiving it would reuse that receipt: the new copy would read as retired, restore would refuse it, and a prune
+    could recycle its archive. Raises OSError when the vault cannot be checked."""
     rid = digest(dict(source=str(source_path), files=files))
     retired = Path(dest) / 'retired'
-    if (retired / (rid + '.json')).exists() or (retired / (rid + '.pending')).exists():
-        return ('a backup with this exact path and content was retired as obsolete; kept local (archiving it would '
-                'reuse the retired record), decide by hand')
+    if rid in obsolete or (retired / (rid + '.json')).exists() or (retired / (rid + '.pending')).exists():
+        return ('a backup with this exact path and content was retired or declared obsolete; kept local (archiving it '
+                'would reuse that record). To keep it, rename or move the folder (a new path is archived as a new '
+                'backup); otherwise recycle it yourself')
     return ''
 
 

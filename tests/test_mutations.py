@@ -9451,8 +9451,9 @@ MUTATIONS += [pytest.param(*m[:4], id=m[4]) for m in _R431]
 _HB = "tests/test_housekeep_backups.py::"
 _DT = "tests/test_housekeep_archive.py::DoneTest::"
 _R432 = [
-    ('tools/housekeep_backups.py', "                    reason = retired_twin(c['destination'], p, snap['files'])\n",
-     "                    reason = ''\n",
+    ('tools/housekeep_backups.py',
+     "                        reason = retired_twin(c['destination'], p, snap['files'], c['obsolete'])\n",
+     "                        reason = ''\n",
      _HB + 'test_a_folder_like_a_retired_backup_is_kept_local_never_archived_as_retired', 'r432-plan-keeps-retired-twin'),
     ('tools/housekeep_backups.py', '        if twin:\n            raise Refused(twin)\n',
      '        if False:\n            raise Refused(twin)\n',
@@ -9460,6 +9461,12 @@ _R432 = [
     ('tools/housekeep_backups.py', " or (retired / (rid + '.pending')).exists():",
      ':',
      _HB + 'test_a_pending_retirement_also_keeps_its_twin_local', 'r432-pending-retirement-counts'),
+    ('tools/housekeep_backups.py', '    if rid in obsolete or (retired', '    if (retired',
+     _HB + 'test_a_twin_of_a_backup_declared_obsolete_but_not_yet_pruned_is_kept_local', 'r432-declared-obsolete-counts'),
+    ('tools/housekeep_backups.py', "        twin = retired_twin(dest, p, a['files'], c['obsolete'])\n        if twin:\n",
+     "        twin = retired_twin(dest, p, a['files'], c['obsolete'])\n        if False:\n",
+     _HB + 'test_a_retirement_that_starts_while_the_zip_is_written_still_refuses_the_receipt',
+     'r432-receipt-step-rechecks'),
     ('tools/housekeep_backups.py', '            if s.st_nlink > 1:\n                linked += s.st_size\n',
      '            pass\n',
      _HB + 'test_a_generation_sharing_files_by_hard_link_says_retiring_it_frees_only_its_own_bytes',

@@ -315,15 +315,69 @@ def test_apply_refuses_a_retired_backups_twin_even_from_an_older_plan(setup):
     before = b.plan(cfg)                       # nothing left to archive; build the action as a plan from before would
     record = _retire_first(cfg, rows)
     again = _recreate(source, Path(record['source']).name, 80)
-    snap = b.inventory(again)
-    action = dict(path=str(again), source=str(source), purpose='rollback history', files=snap['files'],
-                  bytes=sum(f['bytes'] for f in snap['files']), object_id=b.digest(snap['files']),
-                  newest=snap['newest'], last_read=snap['last_read'])
-    doc = dict(before, actions=[action], local_reserves={str(source): [str(source/'new')]},
+    ordinary = _recreate(source, 'other', 70)
+    (ordinary/'script.py').write_bytes(b'different rollback source\n')
+    stamp = time.time()-70*b.DAY
+    os.utime(ordinary/'script.py', (stamp, stamp))
+
+    def action(gen):
+        snap = b.inventory(gen)
+        return dict(path=str(gen), source=str(source), purpose='rollback history', files=snap['files'],
+                    bytes=sum(f['bytes'] for f in snap['files']), object_id=b.digest(snap['files']),
+                    newest=snap['newest'], last_read=snap['last_read'])
+    doc = dict(before, actions=[action(ordinary), action(again)], local_reserves={str(source): [str(source/'new')]},
                config_sha256=b.digest(b.settings(cfg)))
     with pytest.raises(b.Refused, match='retired'):
-        b.apply(doc, cfg, setup[2], b.digest(doc))
+        b.apply(doc, cfg, _unique_recycler(cfg), b.digest(doc))
     assert again.is_dir()
+    assert ordinary.is_dir(), 'refused before the first archive, so nothing in the plan was retired'
+
+
+def _unique_recycler(cfg):
+    """A stand-in Bin whose names never collide, so a missing refusal shows as DID NOT RAISE, not a rename error."""
+    bin_ = Path(cfg['root'])/'twin-bin'
+    bin_.mkdir(exist_ok=True)
+
+    def recycle(paths):
+        for p in paths:
+            Path(p).rename(bin_/'{}-{}'.format(len(list(bin_.iterdir())), Path(p).name))
+        return {str(p): None for p in paths}
+    return recycle
+
+
+def test_a_twin_of_a_backup_declared_obsolete_but_not_yet_pruned_is_kept_local(setup):
+    """A declared-obsolete record is retired by the next approved prune: a twin archived under it would go with it."""
+    source, cfg, rows = archived(setup)
+    record = json.loads(Path(rows[0]['receipt']).read_text())
+    cfg['backup_archive']['obsolete'] = {record['id']: dict(basis='operator-confirmed-obsolete',
+                                                            reason='reviewed disposition', evidence='receipt A')}
+    again = _recreate(source, Path(record['source']).name, 80)
+    doc = b.plan(cfg)
+    assert str(again) not in {a['path'] for a in doc['actions']}
+    assert any(k['path'] == str(again) and 'obsolete' in k['reason'] for k in doc['kept'])
+
+
+def test_a_retirement_that_starts_while_the_zip_is_written_still_refuses_the_receipt(setup, monkeypatch):
+    """The twin check before the zip cannot see a prune that begins during it; the receipt step checks again."""
+    source, cfg, rows = archived(setup)
+    record = json.loads(Path(rows[0]['receipt']).read_text())
+    (Path(cfg['root'])/'recycle'/Path(record['source']).name).rename(source/Path(record['source']).name)
+    stamp = time.time()-80*b.DAY
+    os.utime(source/Path(record['source']).name, (stamp, stamp))
+    before = b.plan(cfg)
+    real = b.verify_object
+
+    def prune_starts(path, files, *a, **k):
+        retired = Path(cfg['backup_archive']['destination'])/'retired'
+        retired.mkdir(exist_ok=True)
+        (retired/(record['id'] + '.pending')).write_text('{}', encoding='utf-8')
+        return real(path, files, *a, **k)
+    monkeypatch.setattr(b, 'verify_object', prune_starts)
+    doc = dict(before, actions=[a for a in before['actions'] if a['path'] == record['source']])
+    assert doc['actions'], 'the restored generation must be planned again'
+    with pytest.raises(b.Refused, match='retired'):
+        b.apply(doc, cfg, _unique_recycler(cfg), b.digest(doc))
+    assert Path(record['source']).is_dir()
 
 
 def test_restore_receipt_cannot_escape_vault(setup):
