@@ -1,5 +1,6 @@
 """Cold backups preserve data through failures and never expire on age alone."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -491,7 +492,11 @@ def test_a_retry_after_a_failed_apply_is_not_refused_for_housekeeps_own_reads(se
             os.utime(file, ns=(time.time_ns(), st.st_mtime_ns))
         return open(file, mode, *args, **kwargs)
 
+    # Every ordinary way the module could read a source records it: ZipFile.write's own open, a bare open() in the
+    # module, and io.open under Path.open/read_bytes. Only the unrecorded helper may read without a trace.
     monkeypatch.setattr(zipfile, 'open', recorded_open, raising=False)
+    monkeypatch.setattr(b, 'open', recorded_open, raising=False)
+    monkeypatch.setattr(io, 'open', recorded_open)
     doc = b.plan(cfg)
 
     def refuses(paths):
