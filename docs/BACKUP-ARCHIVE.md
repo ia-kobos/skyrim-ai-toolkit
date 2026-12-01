@@ -47,7 +47,15 @@ Recycling does not immediately reclaim drive space. A failed NAS operation,
 changed source, missing local reserve or corrupt receipt leaves the source.
 An interrupted `.partial` archive is retained for inspection, never overwritten.
 Identical generations share one content-addressed ZIP while retaining their
-separate restore receipts and purposes.
+separate restore receipts and purposes. Each planned generation shows `bytes`
+(what is archived) and `frees_bytes` (what retiring it can free): a file that
+another hard link also holds, such as an unchanged file a backup tool linked
+between generations, stays on disk through its other name, so it is left out
+of `frees_bytes`.
+
+A generation with the exact path and content of a backup that was retired as
+obsolete is kept local and says why: it would share the retired backup's
+record, so its archive would read as retired and could not be restored.
 
 The opt-in tier is an explicit preservation exception to the ordinary rule that
 backup/known-good directories are left local. Saves and profile data still need

@@ -232,6 +232,7 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
     rows = []
     newest = root.stat().st_mtime
     read = 0.0                          # file reads only: listing a directory is what this very walk does
+    linked = 0                          # bytes in files another hard link also holds: retiring this frees none
     own = False
     for dp, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
         for name in dirs + files:
@@ -259,13 +260,16 @@ def inventory(folder, protect=lambda p: '', hasher=_local_sha256):
             if (s.st_size, s.st_mtime_ns, s.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
                 raise Refused(f'backup changed while hashing: {p}')
             own = own or after.st_atime > s.st_atime
+            if s.st_nlink > 1:
+                linked += s.st_size
             rows.append(dict(path=p.relative_to(root).as_posix(), bytes=s.st_size, sha256=sha))
     if not any(not r.get('directory') for r in rows):
         raise Refused('empty generation')
     # last_read: the latest read before this look. own_reads_recorded: this look's own read was recorded anyway (the
     # unrecorded open fell back: another owner's file, an ACL), so a later read by someone else could not be told
     # apart from it; the planner keeps such a generation instead of guessing.
-    return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read, own_reads_recorded=own)
+    return dict(files=sorted(rows, key=lambda r: r['path']), newest=newest, last_read=read, own_reads_recorded=own,
+                linked_bytes=linked)
 
 
 NO_READ_RECORD = ('this drive does not record reads, so a backup still in use cannot be told apart; nothing here is '
@@ -360,6 +364,7 @@ def plan(cfg, protect=lambda p: '', now=None):
                 else:
                     actions.append(dict(path=str(p), source=str(root), purpose=source['reason'],
                         files=snap['files'], bytes=sum(f['bytes'] for f in snap['files']),
+                        frees_bytes=sum(f['bytes'] for f in snap['files']) - snap['linked_bytes'],
                         object_id=digest(snap['files']), newest=newest, last_read=snap['last_read']))
     return dict(v=1, kind='cold-backup-archive', created=now, config_sha256=digest(c),
                 destination=c['destination'], actions=actions, kept=kept, local_reserves=reserves,

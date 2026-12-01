@@ -281,6 +281,24 @@ def test_a_folder_like_a_retired_backup_is_kept_local_never_archived_as_retired(
     assert any(k['path'] == str(again) and 'retired' in k['reason'] for k in doc['kept'])
 
 
+def test_a_generation_sharing_files_by_hard_link_says_retiring_it_frees_only_its_own_bytes(setup):
+    """Backup tools often hard-link unchanged files between generations. Retiring one generation then frees nothing
+    for those files while a sibling still links them, so the plan must not count them as space freed."""
+    source, cfg, recycler = setup
+    shared = source/'oldest'/'big.bin'
+    shared.write_bytes(b'x' * 5000)
+    os.link(str(shared), str(source/'old'/'big.bin'))
+    for name, days in (('oldest', 80), ('old', 60)):
+        stamp = time.time()-days*b.DAY
+        for f in (source/name).iterdir():
+            os.utime(f, (stamp, stamp))
+        os.utime(source/name, (stamp, stamp))
+    actions = {Path(a['path']).name: a for a in b.plan(cfg)['actions']}
+    assert actions['oldest']['bytes'] == 5000 + len(b'rollback source\n')
+    assert actions['oldest']['frees_bytes'] == len(b'rollback source\n')
+    assert actions['old']['frees_bytes'] == len(b'rollback source\n')
+
+
 def test_a_pending_retirement_also_keeps_its_twin_local(tmp_path):
     """A prune interrupted between the recycle and the tombstone leaves only the .pending marker."""
     files = [dict(path='a.txt', bytes=1, sha256='0' * 64)]
