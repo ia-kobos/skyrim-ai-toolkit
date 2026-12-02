@@ -371,22 +371,10 @@ def _unamp(m):
     return (m.group(1) or m.group(2) or m.group(3)) + " "
 
 
-def bash_hidden_writes(text: str) -> frozenset:
-    """Lower-cased names a bash command may write other than by a plain `N=value` (or `export|local|declare|readonly
-    N=value` with no option): read/mapfile/getopts/declare -n/for/select/let/unset/export N/..., printf -v, wait -p,
-    `${N:=}`, `N+=`, arrays, `exec {N}>`, and any name inside `(( ))`. An over-count only loses a guess."""
-    t = normalize(text)
+def _statement_writes(t: str) -> set:
+    """The hidden writes bash_hidden_writes finds statement by statement in normalised text `t`."""
     out, plain = set(), set()
-    for m in _HIDDEN_FORMS.finditer(t):
-        out.add(next(g for g in m.groups() if g).lower())
-    for p in _PIECE.finditer(t):
-        piece = p.group()
-        i = piece.find("((")
-        if i >= 0:
-            out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(piece[i:]))
-    # `2>&1`, `<&3`, `&>f`, `&>>f` and `>|f` would split a statement at their `&`/`|` (review of d4d614a, F2): spelled
-    # as a plain operator first, so the words after them stay in the statement.
-    for s in _STMT.finditer(_AMP_REDIRECT.sub(_unamp, t)):
+    for s in _STMT.finditer(t):
         tokens = s.group().split()
         k = 0
         while k < len(tokens) and tokens[k] in _PREFIX_WORDS:            # then, do, !, time, coproc, ...
@@ -418,6 +406,26 @@ def bash_hidden_writes(text: str) -> frozenset:
             if any("$" in r for r in _write_targets(word, rest)):
                 out.add(ANY_NAME)                                        # `printf -v "$n"`: any name may be written
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(" ".join(rest)))
+    return out
+
+
+def bash_hidden_writes(text: str) -> frozenset:
+    """Lower-cased names a bash command may write other than by a plain `N=value` (or `export|local|declare|readonly
+    N=value` with no option): read/mapfile/getopts/declare -n/for/select/let/unset/export N/..., printf -v, wait -p,
+    `${N:=}`, `N+=`, arrays, `exec {N}>`, and any name inside `(( ))`. An over-count only loses a guess."""
+    t = normalize(text)
+    out = set()
+    for m in _HIDDEN_FORMS.finditer(t):
+        out.add(next(g for g in m.groups() if g).lower())
+    for p in _PIECE.finditer(t):
+        piece = p.group()
+        i = piece.find("((")
+        if i >= 0:
+            out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(piece[i:]))
+    # `2>&1`, `<&3`, `&>f`, `&>>f` and `>|f` split a statement at their `&`/`|` (review of d4d614a, F2), but
+    # spelling them as plain operators also joins a background `&` after a quoted `>` (`echo ">"& read D`): both
+    # readings, unioned, so this can only add names (review of 3695a58).
+    out |= _statement_writes(t) | _statement_writes(_AMP_REDIRECT.sub(_unamp, t))
     return frozenset(out | SPECIAL | _BASH_IMPLICIT)                     # REPLY, OPTARG, OLDPWD, MAPFILE, ...
 
 

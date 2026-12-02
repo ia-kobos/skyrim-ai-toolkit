@@ -884,13 +884,18 @@ def skyrimnet_db_step(st, choice=None):
             if not db_pending():
                 return cached
             result = decide_pending_db(choice)
-            st["skyrimnet_db_result"] = result
-            save_state(st)
-            return result
         except Exception as e:  # silent-ok: reported as a held result
             # A result, never a raise: the VR files are restored whatever happens here (reviews of d42c0eb and
-            # d4d614a: a pending file of the wrong shape, an unwritable state folder). The decision stays pending.
+            # d4d614a: a pending file of the wrong shape). The decision stays pending.
             return {"held": True, "reason": "the answer was not applied ({}: {})".format(type(e).__name__, e)}
+        st["skyrimnet_db_result"] = result
+        try:
+            save_state(st)
+        except OSError as e:
+            # The answer WAS applied (the pending file is moved aside); only this session's record could not be updated.
+            print("note: the answer was applied, but the session state could not be updated ({})".format(e),
+                  file=sys.stderr)
+        return result
     if not db or "skyrimnet_db_result" in st:
         return cached
     if choice == "keep" and st.get("skyrimnet_db_restoring"):

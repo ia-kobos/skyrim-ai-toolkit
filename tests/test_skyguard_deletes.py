@@ -712,6 +712,9 @@ _REVIEW.update({
                                 + '/Data/a.esp" "$D/"', "C:/work"),
     "dest-read-after-2to1": ("bash", 'D="' + _BK + '"; n=D; read 2>&1 "$n"; mv "' + INSTALL + '/Data/a.esp" "$D/"',
                              "C:/work"),
+    # Review of 3695a58: a quoted `>` before a background `&` must not hide the next statement.
+    "dest-read-after-background": ("bash", 'D="' + _BK + '"; echo ">"& read D; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+                                   "C:/work"),
 })
 
 

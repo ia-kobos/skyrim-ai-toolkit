@@ -9687,8 +9687,11 @@ _R432_REVIEW2 += [
     (_AS, '            if "$" in r and skip.lstrip("0123456789") in ("<", ">", ">>"):\n',
      '            if "$" in r:\n',
      _KM.format("read-from-a-variable"), "here-string-word-is-data"),
-    (_AS, "    for s in _STMT.finditer(_AMP_REDIRECT.sub(_unamp, t)):", "    for s in _STMT.finditer(t):",
-     _RV.format("dest-read-after-2to1"), "ampersand-redirect-kept-whole"),
+    (_AS, "    out |= _statement_writes(t) | _statement_writes(_AMP_REDIRECT.sub(_unamp, t))",
+     "    out |= _statement_writes(t)", _RV.format("dest-read-after-2to1"), "ampersand-redirect-kept-whole"),
+    (_AS, "    out |= _statement_writes(t) | _statement_writes(_AMP_REDIRECT.sub(_unamp, t))",
+     "    out |= _statement_writes(_AMP_REDIRECT.sub(_unamp, t))", _RV.format("dest-read-after-background"),
+     "plain-reading-kept"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-review2-" + m[4]) for m in _R432_REVIEW2]
 

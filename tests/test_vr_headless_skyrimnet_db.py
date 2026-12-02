@@ -434,7 +434,8 @@ def test_a_refused_answer_still_restores_vr(net, monkeypatch, capsys):
     play(net, data=b"played again after the hold", late=True)
     capsys.readouterr()
     assert mod.main(["off", "--skyrimnet-db", "restore"]) == 4
-    assert "the answer was not applied" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "the answer was not applied (Refused" in err and "changed after the hold" in err
     assert mod.load_state() is None, "VR restored, session closed"
     assert (net["tmp"] / "state" / mod.DB_PENDING).exists(), "the decision stays pending"
 
@@ -446,3 +447,23 @@ def test_launch_refuses_a_session_whose_database_was_already_handled(net, monkey
     capsys.readouterr()
     assert mod.main(["launch", "--desktop", "background"]) == 2
     assert "waiting for your decision" in capsys.readouterr().err
+
+
+def test_an_answer_with_no_pending_file_left_still_restores_vr(net, monkeypatch, capsys):
+    """Review of d4d614a (F3): the session holds a held result but the pending file is gone: the cached result is
+    reported, nothing is written for it, and VR goes back."""
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    pending = net["tmp"] / "state" / mod.DB_PENDING
+    pending.rename(pending.with_name("moved-aside.json"))
+    assert mod.main(["off", "--skyrimnet-db", "keep"]) == 4
+    assert mod.load_state() is None
+
+
+def test_a_malformed_pending_file_is_a_held_result_and_vr_still_goes_back(net, monkeypatch, capsys):
+    """Review of d4d614a (F4): valid JSON of the wrong shape must not stop `off` before the VR files are restored."""
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    (net["tmp"] / "state" / mod.DB_PENDING).write_text("[1]", encoding="utf-8")
+    capsys.readouterr()
+    assert mod.main(["off", "--skyrimnet-db", "keep"]) == 4
+    assert "the answer was not applied" in capsys.readouterr().err
+    assert mod.load_state() is None
