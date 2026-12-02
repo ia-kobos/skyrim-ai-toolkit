@@ -350,7 +350,7 @@ class DoneTest(Base):
         self.assertNotIn("Live state", self.done(other, tokens=toks))
 
     def test_a_quoted_path_with_spaces_holds_no_unrelated_task(self):
-        """Release review: `"C:/GOG Games/The Elder.../x.py"` splits at its spaces; a fragment such as `games/the` is
+        """Release review: `"C:/My Games/The Install/.../x.py"` splits at its spaces; a fragment such as `games/the` is
         part of every task path under the install, and held every task."""
         other = self.task("other-run")
         above = str(Path(self.cfg["agent_output"][0]).parent).replace("\\", "/")
