@@ -699,14 +699,31 @@ _REVIEW.update({
     "dest-coproc-after-then": ("bash", 'D="' + _BK + '"; if x; then coproc D { cat; }; fi; mv "' + INSTALL
                                + '/Data/a.esp" "$D/"', "C:/work"),
     "cmd-c-quoted-line": ("bash", "t='C:/t7'; cmd /s /c \"rd /s /q \"$t/Skyrim VR\"\"", "C:/work"),
+    # Review of 4b19003.
+    "dest-eval-rewrite": ("bash", 'D="' + _BK + '"; eval D=/tmp; mv "' + INSTALL + '/Data/a.esp" "$D/"', "C:/work"),
+    "dest-trap-rewrite": ("bash", 'D="' + _BK + '"; trap \'D=/tmp\' DEBUG; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+                          "C:/work"),
+    "dest-read-after-redirect": ("bash", 'D="' + _BK + '"; n=D; read <f "$n"; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+                                 "C:/work"),
+    "dest-bash-rematch": ("bash", 'BASH_REMATCH="' + _BK + '"; [[ x =~ (x) ]]; mv "' + INSTALL
+                          + '/Data/a.esp" "$BASH_REMATCH/"', "C:/work"),
 })
+
+
+def test_a_powershell_variable_named_like_a_bash_builtin_still_resolves():
+    """Review of 4b19003: MAPFILE/COPROC are bash's own names only for the bash destination guess; PowerShell's
+    `$mapfile` resolves as before (a delete through it is judged on its value)."""
+    got = decide("$mapfile='" + INSTALL.replace("/", "\\") + "\\Data'; Remove-Item $mapfile -Recurse", cwd="C:/work",
+                 shell="powershell")
+    assert got[0][0] == "deny" and got[1] != {"S-DEL-UNRESOLVED"}, got
 
 
 @pytest.mark.parametrize("cmd", [
     'B="' + _BK + '"; echo "B=$B"; mv "' + INSTALL + '/Data/a.esp" "$B/"',
     'false || D="' + _BK + '"; for f in "$@"; do :; done; mv "' + INSTALL + '/Data/a.esp" "$D/"',
     'false || D="' + _BK + '"; read -r x <<< "$y"; mv "' + INSTALL + '/Data/a.esp" "$D/"',
-], ids=["echo-mentions-the-name", "loop-over-args", "read-from-a-variable"])
+    'false || D="' + _BK + '"; read -r x <<<"$y"; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+], ids=["echo-mentions-the-name", "loop-over-args", "read-from-a-variable", "read-from-a-glued-variable"])
 def test_text_that_only_mentions_a_name_keeps_the_destination_guess(cmd):
     """Review F5: only a real assignment or a writer's target position drops the guess, not a mention. (`false ||`
     keeps the parser from resolving D itself, so the destination GUESS is what decides.)"""

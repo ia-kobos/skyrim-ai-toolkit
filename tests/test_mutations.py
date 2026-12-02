@@ -9619,7 +9619,8 @@ _R432_REVIEW = [
     (_AS, "                out.add(ANY_NAME)                                        # `printf -v",
      "                pass                                        # `printf -v", _RV.format("dest-indirect"),
      "indirect-writer"),
-    (_AS, "    return frozenset(out | SPECIAL)", "    return frozenset(out)", _RV.format("dest-reply"), "special-names"),
+    (_AS, "    return frozenset(out | SPECIAL | _BASH_IMPLICIT)", "    return frozenset(out | _BASH_IMPLICIT)",
+     _RV.format("dest-reply"), "special-names"),
     (_AS, "            values = list(dict.fromkeys([full] + values))[:MAX_VALUES]\n",
      "            values = list(dict.fromkeys(values))[:MAX_VALUES]\n", _RV.format("five-appends"), "full-value-kept"),
     ("tools/skyguard/deletes.py", " or assign.ANY_NAME in hidden\n", "\n", _RV.format("dest-indirect"),
@@ -9632,7 +9633,7 @@ MUTATIONS += [pytest.param(*m[:4], id="r432-review-" + m[4]) for m in _R432_REVI
 # ---- 4.3.2 review of the fix commit (d42c0eb) ----
 _KM = _HW + "test_text_that_only_mentions_a_name_keeps_the_destination_guess[{}]"
 _R432_REVIEW2 = [
-    (_AS, '    "optarg", "opterr", "_", "mapfile", "bash_rematch", "coproc",', '    "optarg", "opterr", "_",',
+    (_AS, '_BASH_IMPLICIT = frozenset(("mapfile", "coproc"))', '_BASH_IMPLICIT = frozenset(("coproc",))',
      _RV.format("dest-mapfile-default"), "special-mapfile"),
     (_AS, '            if tokens[k] == "coproc" and k + 1 < len(tokens)', '            if False and k + 1 < len(tokens)',
      _RV.format("dest-coproc-after-then"), "coproc-after-prefix"),
@@ -9640,13 +9641,11 @@ _R432_REVIEW2 = [
      "        assigns = [w for w in tokens if '=' in w]", _KM.format("echo-mentions-the-name"), "assignment-position-only"),
     (_AS, '            if any("$" in r for r in _write_targets(word, rest)):', '            if any("$" in r for r in rest):',
      _KM.format("loop-over-args"), "target-position-only"),
-    (_AS, '        if r[:1] in "<>" or r[:2] in ("0<", "1>", "2>"):\n            break\n', '',
-     _KM.format("read-from-a-variable"), "redirection-is-no-target"),
     (_SP, "                    if expanded:                          # review F9", "                    if False:  # review F9",
      _RV.format("cmd-c-quoted-line"), "quoted-line-expanded-reading"),
     ("tools/housekeep_backups.py", "        if anchor:\n            os.lstat(anchor)", "        if False:\n            os.lstat(anchor)",
      _HB + "test_an_unreachable_vault_is_not_read_as_no_twin", "vanished-drive-raises"),
-    ("tools/vr-headless.py", "        except (Refused, ProcessReadError, OSError, RuntimeError) as e:\n            # A result, never a raise",
+    ("tools/vr-headless.py", "        except (Refused, ProcessReadError, OSError, RuntimeError, ValueError, KeyError) as e:\n            # A result, never a raise",
      "        except ZeroDivisionError as e:\n            # A result, never a raise", _DBT + "test_a_refused_answer_still_restores_vr",
      "refused-answer-still-restores"),
     ("tools/vr-headless.py", "        raise Refused(\"enable a headless session first (`on`)\")\n    refuse_reused_db_session(st)",
@@ -9664,6 +9663,22 @@ _R432_REVIEW2 += [
     (_AS, "    for i in range(MAX_VALUES):\n        for ref, values in per_name:",
      "    for ref, values in per_name:\n        for i in range(MAX_VALUES):",
      _HW + "test_the_readings_are_capped_with_every_fully_built_value_first", "full-values-first"),
+]
+_R432_REVIEW2 += [
+    (_AS, "        if word in (\"eval\", \"trap\"):\n", "        if False:\n", _RV.format("dest-eval-rewrite"), "eval-assigns"),
+    (_AS, "        if skip:                                   # the file or word", "        if False:                                   # the file or word",
+     _KM.format("read-from-a-variable"), "redirect-target-skipped"),
+    (_AS, "        if _REDIRECT.match(r):                     # a redirection glued", "        if False and _REDIRECT.match(r):                     # a redirection glued",
+     _KM.format("read-from-a-glued-variable"), "glued-redirect-skipped"),
+    (_AS, "            continue\n        if not r.startswith(\"-\"):\n            out.append(r)",
+     "            break\n        if not r.startswith(\"-\"):\n            out.append(r)",
+     _RV.format("dest-read-after-redirect"), "a-redirect-does-not-end-the-scan"),
+    (_AS, '    "optarg", "opterr", "_", "bash_rematch",', '    "optarg", "opterr", "_",',
+     _RV.format("dest-bash-rematch"), "special-bash-rematch"),
+    ("tools/vr-headless.py", "    except (Refused, OSError, ValueError):\n        now = None",
+     "    except Refused:\n        now = None",
+     "tests/test_vr_headless.py::test_off_does_not_depend_on_finding_steamvr_when_no_build_was_recorded",
+     "steamvr-build-failure-tolerated"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-review2-" + m[4]) for m in _R432_REVIEW2]
 
@@ -9700,7 +9715,7 @@ _R432_DBREVIEW = [
      _DBT + "test_a_briefly_held_database_file_is_replaced_on_a_retry", "replace-retried"),
     ("tools/vr-headless.py", "    return checked > 0 and swapped\n", "    return checked > 0\n",
      _DBT + "test_without_the_openvr_swap_a_late_change_is_held", "intact-needs-the-swap"),
-    ("tools/vr-headless.py", '    if cached and cached.get("held") and choice and db_pending():\n',
+    ("tools/vr-headless.py", '    if cached and cached.get("held") and choice:\n',
      "    if False:\n", _DBT + "test_a_decision_given_while_the_session_is_still_open_is_applied", "open-session-decision"),
     ("tools/vr-headless.py", "    refuse_reused_db_session(st)                  # before anything changes",
      "    pass  # before anything changes",

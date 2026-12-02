@@ -86,7 +86,7 @@ SPECIAL = frozenset((
     "pwd", "oldpwd", "home", "ifs", "path", "cdpath", "random", "srandom", "seconds", "lineno", "bashpid",
     "epochseconds", "epochrealtime", "uid", "euid", "ppid", "groups", "funcname", "bash_source", "bash_lineno",
     "bash_argv", "bash_argc", "bash_command", "dirstack", "pipestatus", "histcmd", "shlvl", "reply", "optind",
-    "optarg", "opterr", "_", "mapfile", "bash_rematch", "coproc",
+    "optarg", "opterr", "_", "bash_rematch",
     "args", "consolefilename", "error", "event", "eventargs", "eventsubscriber", "executioncontext", "false",
     "foreach", "host", "input", "iscoreclr", "islinux", "ismacos", "iswindows", "lastexitcode", "matches",
     "myinvocation", "nestedpromptlevel", "null", "pid", "profile", "psboundparameters", "pscmdlet",
@@ -345,13 +345,23 @@ def _write_targets(word, rest):
                 tail = r[r.index(flag, 1) + 1:]
                 out.append(tail if tail else (rest[i + 1] if i + 1 < len(rest) else ""))
         return out
-    out = []
+    out, skip = [], False
     for r in rest:
-        if r[:1] in "<>" or r[:2] in ("0<", "1>", "2>"):
-            break
+        if skip:                                   # the file or word a bare redirection operator takes
+            skip = False
+            continue
+        if _REDIRECT.fullmatch(r):
+            skip = True
+            continue
+        if _REDIRECT.match(r):                     # a redirection glued to its file (`<f`, `<<<$y`, `2>/dev/null`)
+            continue
         if not r.startswith("-"):
             out.append(r)
     return out
+
+
+# A redirection operator, alone or glued to its target (review of 4b19003: `read <f "$n"` stopped the scan at `<f`).
+_REDIRECT = re.compile(r"[0-9]{0,2}(?:<<<|<<-?|<>|<&|>&|>>|>\||&>>|&>|<|>)")
 
 
 def bash_hidden_writes(text: str) -> frozenset:
@@ -387,12 +397,24 @@ def bash_hidden_writes(text: str) -> frozenset:
         # is `N=` and that has no option: a bare name in it (`export D=a B`) keeps its value.
         if word in _PLAIN_KW and rest and _PLAIN_WORD.match(rest[0]) and not any(r.startswith("-") for r in rest):
             continue
+        if word in ("eval", "trap"):
+            # A literal `eval D=/tmp` or `trap 'D=/tmp' DEBUG` assigns where the text guess cannot see it (review of
+            # 4b19003): every assignment word in its text is a hidden write.
+            for r in rest:
+                m = _ASSIGN_WORD.match(r)
+                if m:
+                    out.add(_IDENT_RX.match(r).group().lower())
         if (word in _HIDDEN_KW or (word == "printf" and any(_PRINTF_V.match(r) for r in rest))
                 or (word == "wait" and any(_WAIT_P.match(r) for r in rest))):
             if any("$" in r for r in _write_targets(word, rest)):
                 out.add(ANY_NAME)                                        # `printf -v "$n"`: any name may be written
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(" ".join(rest)))
-    return frozenset(out | SPECIAL)                                      # REPLY, MAPFILE, OPTARG, OLDPWD, ...
+    return frozenset(out | SPECIAL | _BASH_IMPLICIT)                     # REPLY, OPTARG, OLDPWD, MAPFILE, ...
+
+
+# Names bash itself sets that SPECIAL does not hold (review: in SPECIAL they would also stop a PowerShell `$mapfile`
+# resolving): `mapfile`/`readarray` with no name write MAPFILE, an unnamed coproc writes COPROC.
+_BASH_IMPLICIT = frozenset(("mapfile", "coproc"))
 
 
 # 4.3.2 (item 9): a path built in pieces. `$t='C:\x'; $t+='\Skyrim VR'; Remove-Item $t -Recurse` (also bash `t+=`,
@@ -408,6 +430,8 @@ MAX_APPENDED_NAMES = 16
 MAX_VALUES = 16
 MAX_TEXT = 20000                               # characters: the readings are full-text copies (bounded memory/time)
 MAX_READINGS = 64                              # full-text readings per command, fully built values first
+if MAX_READINGS < 2 * MAX_APPENDED_NAMES:      # every name's fully built value (2 readings each) must always fit
+    raise ValueError("MAX_READINGS must cover two readings per appended name")
 
 
 def _writes_in_order(t: str, name: str):

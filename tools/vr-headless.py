@@ -877,12 +877,12 @@ def skyrimnet_db_step(st, choice=None):
     attribute to the test (Held), or any failure, becomes a pending decision: `on` refuses until the user answers."""
     db = st.get("skyrimnet_db")
     cached = st.get("skyrimnet_db_result")
-    if cached and cached.get("held") and choice and db_pending():
+    if cached and cached.get("held") and choice:
         # Release review: an earlier `off` held the database and then could not restore the VR files, so the session
         # is still open; the user's answer now goes to the pending decision instead of being ignored.
         try:
-            result = decide_pending_db(choice)
-        except (Refused, ProcessReadError, OSError, RuntimeError) as e:
+            result = decide_pending_db(choice) if db_pending() else cached
+        except (Refused, ProcessReadError, OSError, RuntimeError, ValueError, KeyError) as e:
             # A result, never a raise: the VR files are restored whatever happens here (review of d42c0eb, F2). The
             # pending decision stays for the next answer.
             return {"held": True, "reason": "the answer was not applied ({}: {})".format(type(e).__name__, e)}
