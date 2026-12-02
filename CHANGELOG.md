@@ -22,6 +22,9 @@
   as obsolete (or is declared obsolete); archiving it would have reused the retired record, so its copy could not be
   restored. The backup plan shows `frees_bytes`, which leaves out files another hard link still holds.
 - Housekeep holds a task folder named by a path inside a command in a Live state line, not only a bare folder name.
+- **DevBench with menus open:** the devbench skill, KNOWLEDGEBASE and `devbench-cli.sh health` no longer say every
+  write waits while the game is paused. On Skyrim VR many reads, console commands and Papyrus calls work with a menu
+  open; check the operation and its effect in-game before asking the user to close the menu.
 - `docs/RETENTION.md` rule 2 names the two outcomes a stopped Recycle Bin move reports (left in place, or unknown).
 - The snapshot restore tests take a complete baseline; a loaded machine could cut a test's first snapshot short
   (#32).
