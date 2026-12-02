@@ -1,5 +1,31 @@
 # Changelog
 
+## v4.3.2 — unreleased
+
+- **Headless runs keep SkyrimNet's memories as they were.** A test game loads a copy of a real save, so SkyrimNet
+  could add to or delete that save's memories. `vr-headless on` now backs SkyrimNet's database folder up (verified,
+  without opening the database) and `off` puts it back once the game has exited. If the database changed after the
+  test game was last seen running, nothing is restored: `off --skyrimnet-db restore` or `keep` decides, and the next
+  `on` waits for that decision. Nothing happens when SkyrimNet is not installed. VR headless only.
+- **A SteamVR update during a headless session is kept.** When SteamVR updates its null driver while the emulator
+  driver is in, `off` keeps the newer stock files instead of putting the older ones back.
+- **The guard refuses a protected path built in pieces.** `$t='C:\Games\Sky'; $t+='rim VR'; Remove-Item $t -Recurse`
+  (also bash `t+=...`, `t="$t/..."` and PowerShell `$t = $t + '...'`) deleted or moved the install unrefused: the
+  path never appeared whole in the text. Every value the variable may hold is now checked.
+- **The guard reads what bash or PowerShell hands to `cmd /c`.** `$t='<install>\Data\a.esp'; cmd /c del $t` deleted
+  the plugin unrefused, because cmd was read as deleting a file literally named `$t`. The variable's value is now
+  used, or the delete is treated as unresolved when the value is not certain.
+- **A move is not guessed to stay inside the install when its destination variable may be rewritten.** In bash,
+  `D=<install>/x; read D; mv <install>/a.esp "$D/"` read as a move within the install. A destination variable that
+  `read`, `mapfile`, `printf -v`, `declare -n`, `for`, `+=` and similar forms may change now counts as leaving.
+- Housekeep keeps a backup folder local, with the reason, when a backup with the same path and content was retired
+  as obsolete (or is declared obsolete); archiving it would have reused the retired record, so its copy could not be
+  restored. The backup plan shows `frees_bytes`, which leaves out files another hard link still holds.
+- Housekeep holds a task folder named by a path inside a command in a Live state line, not only a bare folder name.
+- `docs/RETENTION.md` rule 2 names the two outcomes a stopped Recycle Bin move reports (left in place, or unknown).
+- The snapshot restore tests take a complete baseline; a loaded machine could cut a test's first snapshot short
+  (#32).
+
 ## v4.3.1 — 2026-11-30
 
 - **The guard refuses a splatted move or rename of a protected folder.** `$p=@{LiteralPath='<install>/Data';
