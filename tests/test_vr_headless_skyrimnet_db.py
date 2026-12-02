@@ -399,6 +399,7 @@ def test_a_decision_given_while_the_session_is_still_open_is_applied(net, monkey
 def test_run_refuses_to_adopt_a_session_whose_database_decision_is_pending(net, monkeypatch, capsys):
     """`run` refuses before it changes anything: it never reaches `emu on` or the launch."""
     mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    monkeypatch.setattr(mod, "IS_WINDOWS", True)        # off Windows `run` refuses earlier, before this check
     capsys.readouterr()
     reached = []
     monkeypatch.setattr(mod, "cmd_launch", lambda desktop: reached.append("launch") or {})
@@ -441,6 +442,7 @@ def test_a_refused_answer_still_restores_vr(net, monkeypatch, capsys):
 def test_launch_refuses_a_session_whose_database_was_already_handled(net, monkeypatch, capsys):
     """F3: the check sits in launch (the choke point), so a manual launch cannot reuse the session."""
     mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    monkeypatch.setattr(mod, "IS_WINDOWS", True)        # off Windows `launch` refuses earlier, before this check
     capsys.readouterr()
     assert mod.main(["launch", "--desktop", "background"]) == 2
     assert "waiting for your decision" in capsys.readouterr().err

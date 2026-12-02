@@ -541,6 +541,16 @@ def test_a_retry_after_a_failed_apply_is_not_refused_for_housekeeps_own_reads(se
     monkeypatch.setattr(zipfile, 'open', recorded_open, raising=False)
     monkeypatch.setattr(b, 'open', recorded_open, raising=False)
     monkeypatch.setattr(io, 'open', recorded_open)
+    # Python 3.10's pathlib binds its opener at import (CI 3.10.11: Path.open never reached the patched io.open), so
+    # Path.open itself is recorded too.
+    real_path_open = Path.open
+
+    def recorded_path_open(self, mode='r', *args, **kwargs):
+        if 'r' in mode:
+            st = os.stat(self)
+            os.utime(self, ns=(time.time_ns(), st.st_mtime_ns))
+        return real_path_open(self, mode, *args, **kwargs)
+    monkeypatch.setattr(Path, 'open', recorded_path_open)
     doc = b.plan(cfg)
 
     def refuses(paths):
