@@ -24,6 +24,8 @@
 #
 # Port: read from Data/SKSE/Plugins/devbench/runtime.json when present, else the per-runtime default
 # (VR 8921, SE/AE 8920). Override with DEVBENCH_PORT=nnnn.
+# On VR, blockedBy reports open menus. Some console and Papyrus operations work with
+# those menus open. Verify the specific effect in-game. See KNOWLEDGEBASE.md.
 
 set -u
 # Every command here pipes the HTTP helper into a formatter; without pipefail a dead server (-> 1)
@@ -182,8 +184,8 @@ case "$CMD" in
       fi
       echo "NOT ADVANCING (frame stuck at $f1, pendingTasks ${pend:-0}) -- paused (menu/console open)"
       echo "  or mid-load. This is NOT proof of a hang; the task queue is draining normally."
-      echo "  While paused, console 'exec' only QUEUES and Papyrus OnUpdate does not fire."
-      echo "  Read tools (inspect) still work paused; write/act tools do not."
+      echo "  Direct DevBench reads, some console commands and Papyrus calls can work with menus open."
+      echo "  Verify the specific operation. Papyrus OnUpdate and other game-time effects need gameplay."
       exit 2 ;;
 
   state)
