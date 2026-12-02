@@ -467,3 +467,23 @@ def test_a_malformed_pending_file_is_a_held_result_and_vr_still_goes_back(net, m
     assert mod.main(["off", "--skyrimnet-db", "keep"]) == 4
     assert "the answer was not applied" in capsys.readouterr().err
     assert mod.load_state() is None
+
+
+def test_an_applied_answer_whose_state_write_fails_says_so_and_vr_goes_back(net, monkeypatch, capsys):
+    """Review of cac688c (G1): the answer is applied, then the session's state write fails: the real result is reported
+    with a note, never "not applied", and `off` still restores VR."""
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    real = mod.save_state
+    calls = []
+
+    def fails_once(st):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("fixture: state folder is read-only")
+        return real(st)
+    monkeypatch.setattr(mod, "save_state", fails_once)
+    capsys.readouterr()
+    assert mod.main(["off", "--skyrimnet-db", "keep"]) == 0
+    out, err = capsys.readouterr()
+    assert "the answer was applied" in err and "kept as it is" in out
+    assert not (net["tmp"] / "state" / mod.DB_PENDING).exists() and mod.load_state() is None

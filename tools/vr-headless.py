@@ -891,7 +891,7 @@ def skyrimnet_db_step(st, choice=None):
         st["skyrimnet_db_result"] = result
         try:
             save_state(st)
-        except OSError as e:
+        except Exception as e:  # silent-ok: reported below; VR is restored whatever happens here
             # The answer WAS applied (the pending file is moved aside); only this session's record could not be updated.
             print("note: the answer was applied, but the session state could not be updated ({})".format(e),
                   file=sys.stderr)

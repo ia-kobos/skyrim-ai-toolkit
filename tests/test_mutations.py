@@ -9693,6 +9693,11 @@ _R432_REVIEW2 += [
      "    out |= _statement_writes(_AMP_REDIRECT.sub(_unamp, t))", _RV.format("dest-read-after-background"),
      "plain-reading-kept"),
 ]
+_R432_REVIEW2 += [
+    ("tools/vr-headless.py", "        except Exception as e:  # silent-ok: reported below; VR is restored whatever happens here",
+     "        except ZeroDivisionError as e:  # silent-ok: reported below; VR is restored whatever happens here",
+     _DBT + "test_an_applied_answer_whose_state_write_fails_says_so_and_vr_goes_back", "applied-answer-state-write-fails"),
+]
 MUTATIONS += [pytest.param(*m[:4], id="r432-review2-" + m[4]) for m in _R432_REVIEW2]
 
 # ---- 4.3.2 item 10: `off` keeps a SteamVR update of its own null driver instead of downgrading it ----
