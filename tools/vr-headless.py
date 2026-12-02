@@ -725,11 +725,13 @@ def steamvr_updated(st) -> frozenset:
     session (release review of f3ae63a: a changed file alone is no evidence of an update). Empty unless the build id
     recorded at `emu on` and the one now are both readable and differ."""
     before = st.get("emu_steamvr_build")
+    if not before:
+        return frozenset()                         # no `emu on` build recorded: nothing to compare (review F7)
     try:
         now = steamvr_build(paths()["steamvr"])
-    except Refused:
-        now = None
-    if not before or not now or before == now:
+    except (Refused, OSError, ValueError):
+        now = None                                 # "no update" is the safe answer; `off` must still restore
+    if not now or before == now:
         return frozenset()
     return frozenset(e["path"] for e in emu_entries(st) if not e.get("controls"))
 
@@ -878,7 +880,12 @@ def skyrimnet_db_step(st, choice=None):
     if cached and cached.get("held") and choice and db_pending():
         # Release review: an earlier `off` held the database and then could not restore the VR files, so the session
         # is still open; the user's answer now goes to the pending decision instead of being ignored.
-        result = decide_pending_db(choice)
+        try:
+            result = decide_pending_db(choice)
+        except (Refused, ProcessReadError, OSError, RuntimeError) as e:
+            # A result, never a raise: the VR files are restored whatever happens here (review of d42c0eb, F2). The
+            # pending decision stays for the next answer.
+            return {"held": True, "reason": "the answer was not applied ({}: {})".format(type(e).__name__, e)}
         st["skyrimnet_db_result"] = result
         save_state(st)
         return result
@@ -1241,6 +1248,19 @@ def cmd_emu(arg) -> int:
     return 2
 
 
+def refuse_reused_db_session(st) -> None:
+    """A game must not start in a session whose SkyrimNet database step already ran (release review): its next writes
+    would be neither restored nor held. `on` refuses while a decision is pending; a kept session refuses here."""
+    if not st:
+        return
+    if db_pending():
+        raise Refused("SkyrimNet's database is waiting for your decision from an earlier session; run `vr-headless "
+                      "off --skyrimnet-db restore` or `keep` first")
+    if "skyrimnet_db_result" in st:
+        raise Refused("this session's SkyrimNet database was already handled by `off`; finish with `off`, then "
+                      "start a new session")
+
+
 def cmd_launch(desktop) -> dict:
     """Start SteamVR and the game for a prepared (`on`) session and record what this run owns."""
     from vr_background_desktop import parse_start
@@ -1250,6 +1270,7 @@ def cmd_launch(desktop) -> dict:
     st = load_state()
     if not st or st.get("mode") != "on":
         raise Refused("enable a headless session first (`on`)")
+    refuse_reused_db_session(st)
     if st.get("session"):
         raise Refused("this headless session already launched once; `stop` it, then start a new one")
     if not p["loader"].is_file():
@@ -1544,10 +1565,7 @@ def cmd_run(desktop, park=False, emu=False, force=False) -> int:
     if emu and desktop == "background" and not (st or {}).get("emu"):
         raise Refused("`run --desktop background --emu` cannot prepare the driver: installing it needs Steam closed and a "
                       "background session needs Steam open. Close Steam, run `emu on`, open Steam, then run this again")
-    if st and (db_pending() or "skyrimnet_db_result" in st):
-        # Release review: `on` refuses while a decision is pending; adopting a kept session must too.
-        raise Refused("SkyrimNet's database is waiting for your decision from an earlier session; run `vr-headless "
-                      "off --skyrimnet-db restore` or `keep` first")
+    refuse_reused_db_session(st)                  # before anything changes; cmd_launch checks again
     error = None
     try:
         if not st:

@@ -319,11 +319,29 @@ def test_an_unreachable_vault_is_not_read_as_no_twin(tmp_path, monkeypatch):
     source = tmp_path/'backups'/'gen'
     assert b.retired_twin(tmp_path, source, files) == ''
 
-    def share_gone(path, *a, **k):
-        raise FileNotFoundError(2, "The network path was not found", str(path), 53)
-    monkeypatch.setattr(b.os, "lstat", share_gone)
-    with pytest.raises(OSError):
-        b.retired_twin(tmp_path, source, files)
+    real_lstat = os.lstat
+
+    def share_gone(path, *a, **k):     # the marker's share is gone, the drive root answers (only winerror tells)
+        if str(path) == Path(path).anchor:
+            return real_lstat(path, *a, **k)
+        e = FileNotFoundError(2, "The network path was not found", str(path))
+        e.winerror = 53                # set after construction: outside Windows the constructor ignores it
+        raise e
+    with monkeypatch.context() as m:
+        m.setattr(b.os, "lstat", share_gone)
+        with pytest.raises(OSError):
+            b.retired_twin(tmp_path, source, files)
+
+    real = os.lstat
+
+    def drive_gone(path, *a, **k):     # an unmapped drive letter: the marker AND the drive root are missing
+        if str(path) in (str(tmp_path), Path(tmp_path).anchor) or str(path).startswith(str(tmp_path)):
+            raise FileNotFoundError(2, "The system cannot find the path specified", str(path))
+        return real(path, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(b.os, "lstat", drive_gone)
+        with pytest.raises(OSError):
+            b.retired_twin(tmp_path, source, files)
 
 
 def test_a_pending_retirement_also_keeps_its_twin_local(tmp_path):

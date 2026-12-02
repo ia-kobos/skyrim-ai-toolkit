@@ -86,7 +86,7 @@ SPECIAL = frozenset((
     "pwd", "oldpwd", "home", "ifs", "path", "cdpath", "random", "srandom", "seconds", "lineno", "bashpid",
     "epochseconds", "epochrealtime", "uid", "euid", "ppid", "groups", "funcname", "bash_source", "bash_lineno",
     "bash_argv", "bash_argc", "bash_command", "dirstack", "pipestatus", "histcmd", "shlvl", "reply", "optind",
-    "optarg", "opterr", "_",
+    "optarg", "opterr", "_", "mapfile", "bash_rematch", "coproc",
     "args", "consolefilename", "error", "event", "eventargs", "eventsubscriber", "executioncontext", "false",
     "foreach", "host", "input", "iscoreclr", "islinux", "ismacos", "iswindows", "lastexitcode", "matches",
     "myinvocation", "nestedpromptlevel", "null", "pid", "profile", "psboundparameters", "pscmdlet",
@@ -325,8 +325,33 @@ _HIDDEN_FORMS = re.compile(r"\$\{(" + _IDENT + r"):?="                  # ${N:=v
                            r"|(?<![\w$])(" + _IDENT + r")\+="                     # N+=x, N+=(..)
                            r"|(?<![\w$])(" + _IDENT + r")=\("                     # N=(..)
                            r"|\{(" + _IDENT + r")\}[<>]")                         # exec {N}>f
-_PLAIN_WRITE = re.compile(r"(?<![\w$])(" + _IDENT + r")=(?![=(])")    # every `N=` (also after then/do/{/X=1 ...)
 ANY_NAME = "*"                                                       # a writer whose target name is itself a variable
+
+
+_IDENT_RX = re.compile(_IDENT)
+
+
+def _write_targets(word, rest):
+    """The words of a hidden-writer statement that NAME what it writes (review F5: a `$` elsewhere, as in
+    `for f in "$@"` or `read -r x <<< "$y"`, names nothing): the word after `for`/`select`, the operand of
+    `printf -v` / `wait -p`, every other non-option word before a redirection."""
+    if word in ("for", "select"):
+        return rest[:1]
+    if word in ("printf", "wait"):
+        flag = "v" if word == "printf" else "p"
+        out = []
+        for i, r in enumerate(rest):
+            if r.startswith("-") and flag in r[1:]:
+                tail = r[r.index(flag, 1) + 1:]
+                out.append(tail if tail else (rest[i + 1] if i + 1 < len(rest) else ""))
+        return out
+    out = []
+    for r in rest:
+        if r[:1] in "<>" or r[:2] in ("0<", "1>", "2>"):
+            break
+        if not r.startswith("-"):
+            out.append(r)
+    return out
 
 
 def bash_hidden_writes(text: str) -> frozenset:
@@ -342,21 +367,29 @@ def bash_hidden_writes(text: str) -> frozenset:
         i = piece.find("((")
         if i >= 0:
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(piece[i:]))
-    for m in _PLAIN_WRITE.finditer(t):                                   # N= written twice: which one reaches the use?
-        name = m.group(1).lower()
-        out.add(name) if name in plain else plain.add(name)
     for s in _STMT.finditer(t):
         tokens = s.group().split()
-        if tokens[:1] == ["coproc"] and len(tokens) > 1:
-            out.add(tokens[1].lower())                                   # `coproc D { ...; }` writes D
+        k = 0
+        while k < len(tokens) and tokens[k] in _PREFIX_WORDS:            # then, do, !, time, coproc, ...
+            if tokens[k] == "coproc" and k + 1 < len(tokens) and _IDENT_RX.fullmatch(tokens[k + 1]):
+                out.add(tokens[k + 1].lower())                           # `coproc D { ...; }` writes D (review F4)
+            k += 1
+        # A second plain `N=` (review of d42c0eb, F5): counted only where it IS an assignment -- the words before the
+        # command word, or after a plain export/local/declare/readonly -- so `echo "B=$B"` writes nothing.
         word, rest = _command_word(tokens)
+        assigns = [w for w in tokens[k:len(tokens) - len(rest) - (1 if word else 0)] if _ASSIGN_WORD.match(w)]
+        if word in _PLAIN_KW:
+            assigns += [w for w in rest if _PLAIN_WORD.match(w)]
+        for w in assigns:
+            name = _IDENT_RX.match(w).group().lower()
+            out.add(name) if name in plain else plain.add(name)
         # `export D="a b"` reads as `export D=a b` here (quotes are gone), so a plain statement is one whose first word
         # is `N=` and that has no option: a bare name in it (`export D=a B`) keeps its value.
         if word in _PLAIN_KW and rest and _PLAIN_WORD.match(rest[0]) and not any(r.startswith("-") for r in rest):
             continue
         if (word in _HIDDEN_KW or (word == "printf" and any(_PRINTF_V.match(r) for r in rest))
                 or (word == "wait" and any(_WAIT_P.match(r) for r in rest))):
-            if any("$" in r for r in rest):
+            if any("$" in r for r in _write_targets(word, rest)):
                 out.add(ANY_NAME)                                        # `printf -v "$n"`: any name may be written
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(" ".join(rest)))
     return frozenset(out | SPECIAL)                                      # REPLY, MAPFILE, OPTARG, OLDPWD, ...
@@ -374,6 +407,7 @@ _LIT = r"(?:'([^'\n]{0,512})'|\"([^\"$`\n]{0,512})\"|([^\s;&|\"'`()$+]{1,512}))"
 MAX_APPENDED_NAMES = 16
 MAX_VALUES = 16
 MAX_TEXT = 20000                               # characters: the readings are full-text copies (bounded memory/time)
+MAX_READINGS = 64                              # full-text readings per command, fully built values first
 
 
 def _writes_in_order(t: str, name: str):
@@ -412,6 +446,7 @@ def append_readings(text: str):
     for m in _SELF_CONCAT.finditer(text):
         if m.group(1).lower() == (m.group(2) or m.group(3)).lower():
             names.append(m.group(1))
+    per_name = []
     for name in list(dict.fromkeys(n.lower() for n in names))[:MAX_APPENDED_NAMES]:
         values, full = [""], ""                # a value set elsewhere (`read t`) is unknown: appends alone still count
         for kind, lit in _writes_in_order(text, name):
@@ -426,8 +461,15 @@ def append_readings(text: str):
             # were the EARLIEST combinations, so a fifth append lost the whole path).
             values = list(dict.fromkeys([full] + values))[:MAX_VALUES]
         ref = re.compile(r"\$(?:\{" + re.escape(name) + r"\}|" + re.escape(name) + r"(?![\w]))", re.IGNORECASE)
-        for v in values:
-            if v:                              # bare for `"$t/Data"`, quoted for `$t + 'rim VR'` (joined later)
+        per_name.append((ref, [v for v in values if v]))
+    # Every name's fully built value first, then the partial ones, round by round, at most MAX_READINGS in all (review
+    # F8: 16 names x 15 values x 2 readings of a 20 KB text took 0.56 s on a loaded machine; an allowed command pays all).
+    left = MAX_READINGS
+    for i in range(MAX_VALUES):
+        for ref, values in per_name:
+            if i < len(values) and left > 0:
+                v = values[i]
+                left -= 2                      # bare for `"$t/Data"`, quoted for `$t + 'rim VR'` (joined later)
                 yield ref.sub(lambda _m, v=v: v, text)
                 yield ref.sub(lambda _m, v=v: "'" + v + "'", text)
 

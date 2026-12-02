@@ -668,6 +668,9 @@ def _marker(path):
     except FileNotFoundError as e:
         if getattr(e, 'winerror', None) in _NETWORK_GONE:
             raise                      # Windows reports a vanished share (WinError 53, ...) as FileNotFoundError
+        anchor = Path(path).anchor
+        if anchor:
+            os.lstat(anchor)           # a vanished mapped drive (WinError 3/15) has no root either: that raises
         return False
     return True
 

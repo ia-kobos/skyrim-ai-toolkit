@@ -3054,6 +3054,10 @@ class _Resolver:
                     # word and a protected root in it refuse (S-DEL-FALLBACK), beside the modelled readings below.
                     e = self.opaque(k)
                     self.ctx.out[-1] = self.made[-1] = e._replace(argv=(_cmd_c_lines(line, True)[0],), quoted=(False,))
+                    if expanded:                          # review F9: the outer shell's values reach this check too
+                        e = self.opaque(k)
+                        self.ctx.out[-1] = self.made[-1] = e._replace(argv=(_cmd_c_lines(expanded, True)[0],),
+                                                                      quoted=(False,))
                 for text in _cmd_c_lines(line, s_flag) + (_cmd_c_lines(expanded, s_flag) if expanded else []):
                     self.reparse(text, "cmd")
                 self._carry("cmd", k + 1)

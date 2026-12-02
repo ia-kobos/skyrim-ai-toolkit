@@ -692,11 +692,46 @@ _REVIEW = {
 }
 
 
+_REVIEW.update({
+    # Review of the fix commit (F4, F9).
+    "dest-mapfile-default": ("bash", 'MAPFILE="' + _BK + '"; mapfile < /tmp/l; mv "' + INSTALL + '/Data/a.esp" "$MAPFILE/"',
+                             "C:/work"),
+    "dest-coproc-after-then": ("bash", 'D="' + _BK + '"; if x; then coproc D { cat; }; fi; mv "' + INSTALL
+                               + '/Data/a.esp" "$D/"', "C:/work"),
+    "cmd-c-quoted-line": ("bash", "t='C:/t7'; cmd /s /c \"rd /s /q \"$t/Skyrim VR\"\"", "C:/work"),
+})
+
+
+@pytest.mark.parametrize("cmd", [
+    'B="' + _BK + '"; echo "B=$B"; mv "' + INSTALL + '/Data/a.esp" "$B/"',
+    'false || D="' + _BK + '"; for f in "$@"; do :; done; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+    'false || D="' + _BK + '"; read -r x <<< "$y"; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+], ids=["echo-mentions-the-name", "loop-over-args", "read-from-a-variable"])
+def test_text_that_only_mentions_a_name_keeps_the_destination_guess(cmd):
+    """Review F5: only a real assignment or a writer's target position drops the guess, not a mention. (`false ||`
+    keeps the parser from resolving D itself, so the destination GUESS is what decides.)"""
+    assert decide(cmd, cwd="C:/work")[0][0] != "deny"
+
+
 @pytest.mark.parametrize("case", sorted(_REVIEW))
 def test_release_review_cases_are_refused(case):
     shell, cmd, cwd = _REVIEW[case]
     got = decide(cmd, cwd=cwd, shell=shell)
     assert got[0][0] == "deny", got
+
+
+def test_the_readings_are_capped_with_every_fully_built_value_first():
+    """Review F8: at most MAX_READINGS readings; each name's value with every append applied comes first."""
+    from skyguard import assign
+    parts = []
+    for n in range(16):
+        parts.append("v{0}='C:/a{0}'".format(n))
+        parts += ["v{0}+='/p{1}'".format(n, k) for k in range(5)]
+    uses = " ".join('"$v{0}"'.format(n) for n in range(16))
+    readings = list(assign.append_readings("; ".join(parts) + '; rm -rf "$x"; echo ' + uses))
+    assert len(readings) == assign.MAX_READINGS
+    full = ["C:/a{0}/p0/p1/p2/p3/p4".format(n) for n in range(16)]
+    assert all(any(f in r for r in readings[:32]) for f in full)
 
 
 def test_a_huge_command_skips_the_built_path_readings():

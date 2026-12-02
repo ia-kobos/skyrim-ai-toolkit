@@ -1100,3 +1100,29 @@ def test_launch_missing_census_candidate_requires_exact_exit(tree, world, monkey
             assert world.clock.now > 90, "an exited vrserver must not satisfy runtime readiness"
     assert any(p["Id"] == 14 for p in mod.load_state()["session"]["processes"]) == (case == "owned-unknown")
     assert world.terminated == []
+
+
+def test_off_does_not_depend_on_finding_steamvr_when_no_build_was_recorded(tree, monkeypatch):
+    """Review F7: steamvr_updated must not let a paths() failure stop `off` before the VR files go back."""
+    mod = tree["mod"]
+    monkeypatch.setattr(mod, "paths", lambda: (_ for _ in ()).throw(KeyError("fixture: paths must not be called")))
+    assert mod.steamvr_updated({}) == frozenset()                  # no build recorded: paths() is never asked
+    monkeypatch.setattr(mod, "paths", lambda: (_ for _ in ()).throw(ValueError("fixture: no game root")))
+    assert mod.steamvr_updated({"emu_steamvr_build": "1", "emu": []}) == frozenset()
+
+
+def test_a_changed_controls_file_goes_back_even_after_a_steamvr_update(tree):
+    """Review F10: only the null-driver files are SteamVR's; the Devkit controls file is restored as before."""
+    mod = tree["mod"]
+    before = tree["controls"].read_bytes()
+    tree["controls"].unlink()                                       # absent at `on`: `emu on` records it itself
+    mod.main(["on"])
+    tree["controls"].write_bytes(before)
+    fetch_package(tree)
+    _steamvr_build(tree, "1")
+    assert mod.main(["emu", "on"]) == 0
+    assert any(e.get("controls") for e in mod.load_state()["emu"])
+    tree["controls"].write_bytes(b"turn_speed 1\r\nmouse_enabled 1\r\n")
+    _steamvr_build(tree, "2")
+    assert mod.main(["off"]) == 0
+    assert tree["controls"].read_bytes() == before

@@ -397,10 +397,15 @@ def test_a_decision_given_while_the_session_is_still_open_is_applied(net, monkey
 
 
 def test_run_refuses_to_adopt_a_session_whose_database_decision_is_pending(net, monkeypatch, capsys):
+    """`run` refuses before it changes anything: it never reaches `emu on` or the launch."""
     mod = _held_with_vr_restore_failing_once(net, monkeypatch)
     capsys.readouterr()
+    reached = []
+    monkeypatch.setattr(mod, "cmd_launch", lambda desktop: reached.append("launch") or {})
+    monkeypatch.setattr(mod, "cmd_emu", lambda arg: reached.append("emu") or 0)
     assert mod.main(["run", "--desktop", "background"]) == 2
     assert "waiting for your decision" in capsys.readouterr().err
+    assert reached == []
 
 
 def test_a_briefly_held_database_file_is_replaced_on_a_retry(net, monkeypatch):
@@ -419,3 +424,23 @@ def test_a_briefly_held_database_file_is_replaced_on_a_retry(net, monkeypatch):
     monkeypatch.setattr(os, "replace", held_once)
     assert guard.restore(record, net["tmp"] / "kept", lambda: None)["restored"]
     assert files(net["db"]) == net["before"] and len(calls) >= 2
+
+
+# ---- 4.3.2 review of the fix commit
+def test_a_refused_answer_still_restores_vr(net, monkeypatch, capsys):
+    """F2: the answer is refused (the database changed after the hold), but VR goes back whatever happens."""
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    play(net, data=b"played again after the hold", late=True)
+    capsys.readouterr()
+    assert mod.main(["off", "--skyrimnet-db", "restore"]) == 4
+    assert "the answer was not applied" in capsys.readouterr().err
+    assert mod.load_state() is None, "VR restored, session closed"
+    assert (net["tmp"] / "state" / mod.DB_PENDING).exists(), "the decision stays pending"
+
+
+def test_launch_refuses_a_session_whose_database_was_already_handled(net, monkeypatch, capsys):
+    """F3: the check sits in launch (the choke point), so a manual launch cannot reuse the session."""
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    capsys.readouterr()
+    assert mod.main(["launch", "--desktop", "background"]) == 2
+    assert "waiting for your decision" in capsys.readouterr().err

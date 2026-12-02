@@ -9512,7 +9512,7 @@ _R432_DB = [
     (_VH, '        if (sha(live) if live.is_file() else None) != e["applied_sha256"]:\n            return False\n',
      '        if False:\n            return False\n',
      _DBT + 'test_play_after_vr_was_repaired_by_hand_is_held_and_vr_is_still_restored', 'db-repaired-vr-not-intact'),
-    (_VH, '    if db_pending():\n        raise Refused("SkyrimNet', '    if False:\n        raise Refused("SkyrimNet',
+    (_VH, '    if db_pending():\n        raise Refused("SkyrimNet\'s database from', '    if False:\n        raise Refused("SkyrimNet\'s database from',
      _DBT + 'test_play_after_vr_was_repaired_by_hand_is_held_and_vr_is_still_restored', 'db-on-refuses-while-pending'),
     (_VH, '        return 4\n', '        return 0\n',
      _DBT + 'test_play_after_vr_was_repaired_by_hand_is_held_and_vr_is_still_restored', 'db-hold-exits-4'),
@@ -9556,11 +9556,8 @@ _R432_HIDDEN = [
     (_AS, '(word == "wait" and any(_WAIT_P.match(r) for r in rest))', 'False', _HWT.format("wait-p"), "wait-p"),
     (_AS, 'r"):?="                  # ${N:=v}', 'r"):?=XX"                  # ${N:=v}',
      _HWT.format("default-assign"), "default-assign"),
-    (_AS, '\\]\\+?="  # N[i]=', '\\]\\+?=XX"  # N[i]=', _HWT.format("array"), "array-index"),
-    (_AS, 'r")\\+="                     # N+=x', 'r")\\+=XX"                     # N+=x',
-     _HWT.format("plus-assign"), "plus-assign"),
-    (_AS, 'r")=\\("                     # N=(..)', 'r")=\\(XX"                     # N=(..)',
-     _HWT.format("array-literal"), "array-literal"),
+    # (N+=x, N=(..) and N[i]= at a statement's start are also counted as a second plain write since the review of
+    # d42c0eb, so their own _HIDDEN_FORMS clauses no longer decide those tests alone: no twin for them.)
     (_AS, 'r")\\}[<>]")                         # exec', 'r")\\}[<>]XX")                         # exec',
      _HWT.format("fd"), "fd"),
     (_AS, '        if i >= 0:\n            out.update(', '        if False:\n            out.update(',
@@ -9619,8 +9616,6 @@ _R432_REVIEW = [
      "_cmd_c_lines(line, s_flag)", _CC.format("ps-certain"), "expanded-reading-added"),
     (_AS, "        out.add(name) if name in plain else plain.add(name)\n", "        plain.add(name)\n",
      _RV.format("dest-then-rewrite"), "second-plain-write"),
-    (_AS, "            out.add(tokens[1].lower())                                   # `coproc D",
-     "            pass                                   # `coproc D", _RV.format("dest-coproc"), "coproc-name"),
     (_AS, "                out.add(ANY_NAME)                                        # `printf -v",
      "                pass                                        # `printf -v", _RV.format("dest-indirect"),
      "indirect-writer"),
@@ -9633,6 +9628,44 @@ _R432_REVIEW = [
      _HW + "test_a_huge_command_skips_the_built_path_readings", "text-cap"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-review-" + m[4]) for m in _R432_REVIEW]
+
+# ---- 4.3.2 review of the fix commit (d42c0eb) ----
+_KM = _HW + "test_text_that_only_mentions_a_name_keeps_the_destination_guess[{}]"
+_R432_REVIEW2 = [
+    (_AS, '    "optarg", "opterr", "_", "mapfile", "bash_rematch", "coproc",', '    "optarg", "opterr", "_",',
+     _RV.format("dest-mapfile-default"), "special-mapfile"),
+    (_AS, '            if tokens[k] == "coproc" and k + 1 < len(tokens)', '            if False and k + 1 < len(tokens)',
+     _RV.format("dest-coproc-after-then"), "coproc-after-prefix"),
+    (_AS, "        assigns = [w for w in tokens[k:len(tokens) - len(rest) - (1 if word else 0)] if _ASSIGN_WORD.match(w)]",
+     "        assigns = [w for w in tokens if '=' in w]", _KM.format("echo-mentions-the-name"), "assignment-position-only"),
+    (_AS, '            if any("$" in r for r in _write_targets(word, rest)):', '            if any("$" in r for r in rest):',
+     _KM.format("loop-over-args"), "target-position-only"),
+    (_AS, '        if r[:1] in "<>" or r[:2] in ("0<", "1>", "2>"):\n            break\n', '',
+     _KM.format("read-from-a-variable"), "redirection-is-no-target"),
+    (_SP, "                    if expanded:                          # review F9", "                    if False:  # review F9",
+     _RV.format("cmd-c-quoted-line"), "quoted-line-expanded-reading"),
+    ("tools/housekeep_backups.py", "        if anchor:\n            os.lstat(anchor)", "        if False:\n            os.lstat(anchor)",
+     _HB + "test_an_unreachable_vault_is_not_read_as_no_twin", "vanished-drive-raises"),
+    ("tools/vr-headless.py", "        except (Refused, ProcessReadError, OSError, RuntimeError) as e:\n            # A result, never a raise",
+     "        except ZeroDivisionError as e:\n            # A result, never a raise", _DBT + "test_a_refused_answer_still_restores_vr",
+     "refused-answer-still-restores"),
+    ("tools/vr-headless.py", "        raise Refused(\"enable a headless session first (`on`)\")\n    refuse_reused_db_session(st)",
+     "        raise Refused(\"enable a headless session first (`on`)\")\n    pass",
+     _DBT + "test_launch_refuses_a_session_whose_database_was_already_handled", "launch-is-the-choke-point"),
+    ("tools/vr-headless.py", "    if not before:\n        return frozenset()", "    if False:\n        return frozenset()",
+     "tests/test_vr_headless.py::test_off_does_not_depend_on_finding_steamvr_when_no_build_was_recorded", "no-build-no-paths"),
+    ("tools/vr-headless.py", '    return frozenset(e["path"] for e in emu_entries(st) if not e.get("controls"))',
+     '    return frozenset(e["path"] for e in emu_entries(st))',
+     "tests/test_vr_headless.py::test_a_changed_controls_file_goes_back_even_after_a_steamvr_update", "controls-not-steamvrs"),
+]
+_R432_REVIEW2 += [
+    (_AS, "            if i < len(values) and left > 0:", "            if i < len(values):",
+     _HW + "test_the_readings_are_capped_with_every_fully_built_value_first", "readings-capped"),
+    (_AS, "    for i in range(MAX_VALUES):\n        for ref, values in per_name:",
+     "    for ref, values in per_name:\n        for i in range(MAX_VALUES):",
+     _HW + "test_the_readings_are_capped_with_every_fully_built_value_first", "full-values-first"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-review2-" + m[4]) for m in _R432_REVIEW2]
 
 # ---- 4.3.2 item 10: `off` keeps a SteamVR update of its own null driver instead of downgrading it ----
 _VHT = "tests/test_vr_headless.py::"
@@ -9647,7 +9680,7 @@ _R432_EMU = [
      _VHT + "test_a_steamvr_update_during_the_session_is_kept_not_downgraded", "new-signature-kept"),
     ("tools/vr-headless.py", ' and e["path"] in steamvr_update and (\n', ' and (\n',
      _VHT + "test_a_changed_null_driver_without_a_steamvr_update_goes_back_to_stock[27046144]", "needs-an-update"),
-    ("tools/vr-headless.py", "    if not before or not now or before == now:\n", "    if before == now:\n",
+    ("tools/vr-headless.py", "    if not now or before == now:\n", "    if before == now:\n",
      _VHT + "test_a_changed_null_driver_without_a_steamvr_update_goes_back_to_stock[None]", "unreadable-build-is-no-update"),
     ("tools/vr-headless.py", '    return frozenset(e["path"] for e in emu_entries(st) if not e.get("controls"))\n',
      '    return frozenset(e["path"] for e in emu_entries(st) + st.get("files", []))\n',
@@ -9669,7 +9702,8 @@ _R432_DBREVIEW = [
      _DBT + "test_without_the_openvr_swap_a_late_change_is_held", "intact-needs-the-swap"),
     ("tools/vr-headless.py", '    if cached and cached.get("held") and choice and db_pending():\n',
      "    if False:\n", _DBT + "test_a_decision_given_while_the_session_is_still_open_is_applied", "open-session-decision"),
-    ("tools/vr-headless.py", '    if st and (db_pending() or "skyrimnet_db_result" in st):\n', "    if False:\n",
+    ("tools/vr-headless.py", "    refuse_reused_db_session(st)                  # before anything changes",
+     "    pass  # before anything changes",
      _DBT + "test_run_refuses_to_adopt_a_session_whose_database_decision_is_pending", "run-adoption-refuses"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-dbreview-" + m[4]) for m in _R432_DBREVIEW]
