@@ -63,6 +63,9 @@ KNOWN LIMITS (fix round 1, recorded, not handled):
   - (4.3.2) a bash move destination is guessed through the command's own `N=v` text unless a hidden writer may
     rewrite that name (assign.bash_hidden_writes); an `eval`, `source` or function that rewrites it is not seen
     (turning the guess off for those newly refused 6 ordinary moves in 47,332 commands).
+  - (4.3.2) a path built in pieces (`+=`, `t="$t/x"`, `$t = $t + 'x'`) is read for the unresolved-delete fallback
+    only (assign.append_readings); a value made by `.Replace()`/`-replace`, one variable built from another appended
+    one, and array appends are not.
 
 NOT A DELETE: a command that only MENTIONS one (grep, rg, Select-String, echo, git log --grep, a data heredoc).
 """
@@ -1116,7 +1119,7 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
         return Scan(unresolved_reach, relative)
     if unknown_dir:
         return Scan(unknown_dir, relative)
-    if unresolved_any and names_root(command, roots, has):
+    if unresolved_any and (names_root(command, roots, has) or _built_names_root(command, roots, has)):
         return Scan(Hit("S-DEL-UNRESOLVED", ""), relative)
     # (c1) also when the text names no root but the command RUNS in one: an unparsed `rm -rf Data` from the install.
     if not parsed.ok and has(DESTROYER, command) and (
@@ -1125,6 +1128,13 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
     if opaque and any(_loose_hit(e, roots, has) for e in parsed.execs):
         return Scan(Hit("S-DEL-FALLBACK", ""), relative)
     return Scan(None, relative)
+
+
+def _built_names_root(command: str, roots, has) -> bool:
+    """4.3.2 item 9: a protected path built in pieces (`$t='C:\\x\\Sky'; $t+='rim VR'`, bash `t+=`, `t="$t/x"`) is
+    named by some value the variable may hold (assign.append_readings), with string concatenations joined."""
+    from . import assign, writes
+    return any(names_root(v, roots, has) for r in assign.append_readings(command) for v in writes.text_variants(r))
 
 
 def _loose_hit(e, roots, has) -> bool:

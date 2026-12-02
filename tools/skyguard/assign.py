@@ -352,6 +352,71 @@ def bash_hidden_writes(text: str) -> frozenset:
     return frozenset(out)
 
 
+# 4.3.2 (item 9): a path built in pieces. `$t='C:\x'; $t+='\Skyrim VR'; Remove-Item $t -Recurse` (also bash `t+=`,
+# `t="$t/x"`, PowerShell `$t = $t + 'x'`) writes t more than once, so t never resolves, and the unresolved-delete
+# fallback looks for a protected path SPELLED in the text, which a split name never is. append_readings() gives the
+# command text with t replaced by each value it may hold, for that fallback only: it can add a refusal, never lift one.
+# Every value is its own reading (review lesson from X4: a set of values read once more later must show every value).
+_APPENDED = re.compile(r"(?<![\w$])\$?\{?(" + _IDENT + r")\}?[ \t]{0,64}\+=(?!\()")
+_SELF_CONCAT = re.compile(r"(?<![\w$])\$?(" + _IDENT + r")[ \t]{0,64}=[ \t]{0,64}[\"(]?[ \t]{0,64}\$(?:\{(" + _IDENT
+                          + r")\}|(" + _IDENT + r")(?![\w]))", re.IGNORECASE)
+_LIT = r"(?:'([^'\n]{0,512})'|\"([^\"$`\n]{0,512})\"|([^\s;&|\"'`()$+]{1,512}))"
+MAX_APPENDED_NAMES = 8
+MAX_VALUES = 16
+
+
+def _writes_in_order(t: str, name: str):
+    """(kind, literal) for each write of `name` in text order: ("set", v) for `N=v` / `$N = 'v'`, ("add", v) for
+    `N+=v` / `$N += 'v'` / `N="$N"v` / `$N = $N + 'v'`, ("set", None) for any other write (value unknown)."""
+    n = re.escape(name)
+    rx = re.compile(r"(?<![\w$])\$?\{?" + n + r"\}?[ \t]{0,64}(\+?)=(?![=(~])[ \t]{0,64}(?=(.{0,600}))", re.IGNORECASE)
+    out = []
+    for m in rx.finditer(t):
+        rhs = m.group(2)
+        if m.group(1):
+            lit = re.match(_LIT, rhs)
+            out.append(("add", next((g for g in lit.groups() if g is not None), "") if lit else None))
+            continue
+        self_ref = re.match(r"[\"(]?[ \t]{0,64}\$(?:\{" + n + r"\}|" + n + r"(?![\w]))[ \t]{0,64}(?:\+[ \t]{0,64})?", rhs,
+                            re.IGNORECASE)
+        if self_ref:
+            rest = rhs[self_ref.end():]
+            lit = re.match(r"([^\"$`\n]{1,512})\"" if rhs.startswith('"') else _LIT, rest)
+            out.append(("add", next((g for g in lit.groups() if g is not None), "") if lit else None))
+            continue
+        lit = re.match(_LIT, rhs)
+        out.append(("set", next((g for g in lit.groups() if g is not None), "") if lit else None))
+    return out
+
+
+def append_readings(text: str) -> list:
+    """The command text with each variable built in pieces (see above) replaced by each value it may hold: every base
+    value, with each later append applied or not, in order. Bounded: MAX_APPENDED_NAMES names, MAX_VALUES values each.
+    Both dialects' spellings are read in any command (an extra reading only adds a refusal)."""
+    names = []
+    for m in _APPENDED.finditer(text):
+        names.append(m.group(1))
+    for m in _SELF_CONCAT.finditer(text):
+        if m.group(1).lower() == (m.group(2) or m.group(3)).lower():
+            names.append(m.group(1))
+    out = []
+    for name in list(dict.fromkeys(n.lower() for n in names))[:MAX_APPENDED_NAMES]:
+        values = [""]                          # a value set elsewhere (`read t`) is unknown: appends alone still count
+        for kind, lit in _writes_in_order(text, name):
+            if kind == "set":
+                if lit is not None:
+                    values = values + [lit]    # a write that may not run (`if`) keeps the earlier values too
+            elif lit:
+                values = values + [v + lit for v in values]
+            values = list(dict.fromkeys(values))[:MAX_VALUES]
+        ref = re.compile(r"\$(?:\{" + re.escape(name) + r"\}|" + re.escape(name) + r"(?![\w]))", re.IGNORECASE)
+        for v in values:
+            if v:                              # bare for `"$t/Data"`, quoted for `$t + 'rim VR'` (joined later)
+                out.append(ref.sub(lambda _m, v=v: v, text))
+                out.append(ref.sub(lambda _m, v=v: "'" + v + "'", text))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------- values
 _DQ_ESC = '$`"\\'
 

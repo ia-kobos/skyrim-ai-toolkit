@@ -591,6 +591,57 @@ def test_a_plainly_assigned_destination_is_still_guessed(assign_kw):
     assert got[0][0] != "deny", got
 
 
+# ---- 4.3.2 item 9: a protected path built in pieces (merged test list with X4; INSTALL = C:/t7/Skyrim VR). Each one
+# deletes or moves the install, or a plugin in it, and must be refused.
+_W = INSTALL.replace("/", "\\")
+_BUILT = {
+    "P1-file": ("powershell", "$t='" + _W + "\\Da'; $t+='ta\\a.esp'; Remove-Item $t"),
+    "P2": ("powershell", "$t='C:\\t7'; $t+='\\Skyrim VR'; Remove-Item $t -Recurse"),
+    "P5-split-name": ("powershell", "$t='C:\\t7\\Sky'; $t+='rim VR'; Remove-Item $t -Recurse"),
+    "P6-several": ("powershell", "$t='C:\\'; $t+='t7'; $t+='\\Skyrim VR'; Remove-Item $t -Recurse"),
+    "P7-move": ("powershell", "$t='C:\\t7'; $t+='\\Skyrim VR'; Move-Item $t C:\\elsewhere"),
+    "P-self-plus": ("powershell", "$t='C:\\t7'; $t = $t + '\\Skyrim VR'; Remove-Item $t -Recurse"),
+    "P-if-false": ("powershell", "$t='C:\\t7\\Sky'; if ($false) { $t+='x' }; Remove-Item ($t + 'rim VR') -Recurse"),
+    "B1": ("bash", "t='C:/t7'; t+='/Skyrim VR'; rm -rf \"$t\""),
+    "B2-split-name": ("bash", "t='C:/t7/Sky'; t+='rim VR'; rm -rf \"$t\""),
+    "B3-self-concat": ("bash", "t='C:/t7'; t=\"$t/Skyrim VR\"; rm -rf \"$t\""),
+    "B3-two-steps": ("bash", "t='C:/t7'; t=\"$t/Sky\"; t=\"${t}rim VR\"; rm -rf \"$t\""),
+    "B3-braced-only": ("bash", "t='C:/t7/Sky'; t=\"${t}rim VR\"; rm -rf \"$t\""),
+    "B3-space-then-step": ("bash", "t='C:/t7'; t=\"$t/Skyrim V\"; t=\"${t}R\"; rm -rf \"$t\""),
+    "P-self-plus-two-steps": ("powershell", "$t='C:\\t7'; $t = $t + '\\Sky'; $t = $t + 'rim VR'; Remove-Item $t -Recurse"),
+    "B5-mv": ("bash", "t='C:/t7'; t+='/Skyrim VR'; mv \"$t\" /c/elsewhere"),
+    "B-conditional-reset": ("bash", "t='C:/t7/Sky'; if [ -n \"$X\" ]; then t='C:/tmp/'; fi; t+='rim VR'; rm -rf \"$t\""),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_BUILT))
+def test_a_protected_path_built_in_pieces_is_refused(case):
+    shell, cmd = _BUILT[case]
+    (decision, reason), fired = decide(cmd, cwd="C:/work", shell=shell)
+    assert decision == "deny" and fired, (decision, fired, reason)
+
+
+_BUILT_OK = {
+    "P3-control": ("powershell", "$t='C:\\g\\other'; $t+='\\a'; Remove-Item $t -Recurse"),
+    "P-out-file": ("powershell", "$out=''; foreach ($l in 1..3) { $out+=$l }; $out | Out-File C:\\Temp\\o.txt"),
+    "P-add-content": ("powershell", "$msg='a'; $msg+='b'; Add-Content C:\\Temp\\log.txt $msg"),
+    "B4-control": ("bash", "t='C:/g/other'; t+='/a'; rm -rf \"$t\""),
+    "B6-unknown-base": ("bash", "read t; t+='/Skyrim VR'; rm -rf \"$t\""),
+    "B-echo": ("bash", "t='a'; t+='b'; echo \"$t\""),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_BUILT_OK))
+def test_a_path_built_in_pieces_outside_every_root_stays_allowed(case):
+    shell, cmd = _BUILT_OK[case]
+    assert decide(cmd, cwd="C:/work", shell=shell)[0][0] == "allow"
+
+
+def test_an_array_append_still_refuses_as_before():
+    got = decide('mods=(); mods+=(m); rm -rf "' + INSTALL + '/Data/${mods[@]}"', cwd="C:/work")
+    assert got[1] == {"S-DEL-UNRESOLVED"}, got
+
+
 def test_a_hidden_writer_of_another_name_leaves_the_guess_alone():
     cmd = 'D="' + _BK + '"; read -r LINE < /tmp/x; mv "' + INSTALL + '/Data/a.esp" "$D/"'
     got = decide(cmd, cwd="C:/work")

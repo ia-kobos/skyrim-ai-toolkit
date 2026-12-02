@@ -3732,10 +3732,12 @@ _DEL_CLAUSES = [
      'RULE_OF = {"install": "S-DEL-INSTALL", "config": "S-DEL-CONFIG", "mo2": "S-DEL-MO2"}',
      'RULE_OF = {"install": "S-DEL-INSTALL", "config": "S-DEL-CONFIG"}', "mo2-bash"),
     # clause (b): an UNRESOLVED operand
-    ("rule-S-DEL-UNRESOLVED-needs-root-mention", _DL, "    if unresolved_any and names_root(command, roots, has):",
+    ("rule-S-DEL-UNRESOLVED-needs-root-mention", _DL,
+     "    if unresolved_any and (names_root(command, roots, has) or _built_names_root(command, roots, has)):",
      "    if unresolved_any:", "tmp-var"),
-    ("rule-S-DEL-UNRESOLVED-needs-unresolved", _DL, "    if unresolved_any and names_root(command, roots, has):",
-     "    if names_root(command, roots, has):", "grep-control"),
+    ("rule-S-DEL-UNRESOLVED-needs-unresolved", _DL,
+     "    if unresolved_any and (names_root(command, roots, has) or _built_names_root(command, roots, has)):",
+     "    if (names_root(command, roots, has) or _built_names_root(command, roots, has)):", "grep-control"),
     ("rule-S-DEL-UNRESOLVED-raw-glob", _DL,
      "            if raw_reaches(w, lit_base, e.dialect, roots) and unresolved_reach is None:",
      "            if False:", "glob-middle"),
@@ -9567,6 +9569,33 @@ _R432_HIDDEN = [
      _HW + "test_a_plainly_assigned_destination_is_still_guessed[export ]", "plain-kw-kept"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-hidden-" + m[4]) for m in _R432_HIDDEN]
+
+# ---- 4.3.2 item 9: a protected path built in pieces is named by some value its variable may hold ----
+_BT = _HW + "test_a_protected_path_built_in_pieces_is_refused[{}]"
+_R432_BUILT = [
+    ("tools/skyguard/deletes.py", " or _built_names_root(command, roots, has))", ")", _BT.format("B1"),
+     "fallback-reads-built-values"),
+    (_AS, "    for m in _APPENDED.finditer(text):\n        names.append(m.group(1))\n", "", _BT.format("B1"),
+     "appended-names"),
+    (_AS, "        if m.group(1).lower() == (m.group(2) or m.group(3)).lower():\n            names.append(m.group(1))\n",
+     "        pass\n", _BT.format("B3-self-concat"), "self-concat-names"),
+    (_AS, "        if m.group(1):\n            lit = re.match(_LIT, rhs)\n            out.append((\"add\"",
+     "        if False:\n            lit = re.match(_LIT, rhs)\n            out.append((\"add\"", _BT.format("B1"),
+     "plus-is-an-append"),
+    (_AS, "        if self_ref:\n", "        if False:\n", _BT.format("P-self-plus-two-steps"), "self-ref-is-an-append"),
+    (_AS, "        if self_ref:\n", "        if False:\n", _BT.format("B3-two-steps"), "self-ref-is-an-append-bash"),
+    (_AS, r'''r")\}|(" + _IDENT + r")(?![\w]))", re.IGNORECASE)''', r'''r")\}XX|(" + _IDENT + r")(?![\w]))", re.IGNORECASE)''',
+     _BT.format("B3-braced-only"), "self-concat-braced-name"),
+    (_AS, r'''lit = re.match(r"([^\"$`\n]{1,512})\""''', r'''lit = re.match(r"([^\"$`\s]{1,512})\""''',
+     _BT.format("B3-space-then-step"), "self-concat-quoted-spaces"),
+    (_AS, "                    values = values + [lit]    #", "                    values = [lit]    #",
+     _BT.format("B-conditional-reset"), "set-keeps-earlier-values"),
+    (_AS, "                values = values + [v + lit for v in values]\n",
+     "                values = [v + lit for v in values]\n", _BT.format("P-if-false"), "append-may-not-run"),
+    (_AS, "                out.append(ref.sub(lambda _m, v=v: \"'\" + v + \"'\", text))\n", "",
+     _BT.format("P-if-false"), "quoted-reading"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-built-" + m[4]) for m in _R432_BUILT]
 # Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
 _GMS = [
     ('tools/skyguard/shellparse.py', '        out += spelled\n', '        pass\n',
