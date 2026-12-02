@@ -9645,8 +9645,8 @@ _R432_REVIEW2 = [
      _RV.format("cmd-c-quoted-line"), "quoted-line-expanded-reading"),
     ("tools/housekeep_backups.py", "        if anchor:\n            os.lstat(anchor)", "        if False:\n            os.lstat(anchor)",
      _HB + "test_an_unreachable_vault_is_not_read_as_no_twin", "vanished-drive-raises"),
-    ("tools/vr-headless.py", "        except (Refused, ProcessReadError, OSError, RuntimeError, ValueError, KeyError) as e:\n            # A result, never a raise",
-     "        except ZeroDivisionError as e:\n            # A result, never a raise", _DBT + "test_a_refused_answer_still_restores_vr",
+    ("tools/vr-headless.py", "        except Exception as e:  # silent-ok: reported as a held result",
+     "        except ZeroDivisionError as e:  # silent-ok: reported as a held result", _DBT + "test_a_refused_answer_still_restores_vr",
      "refused-answer-still-restores"),
     ("tools/vr-headless.py", "        raise Refused(\"enable a headless session first (`on`)\")\n    refuse_reused_db_session(st)",
      "        raise Refused(\"enable a headless session first (`on`)\")\n    pass",
@@ -9679,6 +9679,16 @@ _R432_REVIEW2 += [
      "    except Refused:\n        now = None",
      "tests/test_vr_headless.py::test_off_does_not_depend_on_finding_steamvr_when_no_build_was_recorded",
      "steamvr-build-failure-tolerated"),
+]
+_R432_REVIEW2 += [
+    (_AS, '            if "$" in r and skip.lstrip("0123456789") in ("<", ">", ">>"):\n',
+     '            if False:\n',
+     _RV.format("dest-read-quoted-prompt"), "operand-with-a-variable-is-a-target"),
+    (_AS, '            if "$" in r and skip.lstrip("0123456789") in ("<", ">", ">>"):\n',
+     '            if "$" in r:\n',
+     _KM.format("read-from-a-variable"), "here-string-word-is-data"),
+    (_AS, "    for s in _STMT.finditer(_AMP_REDIRECT.sub(_unamp, t)):", "    for s in _STMT.finditer(t):",
+     _RV.format("dest-read-after-2to1"), "ampersand-redirect-kept-whole"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-review2-" + m[4]) for m in _R432_REVIEW2]
 

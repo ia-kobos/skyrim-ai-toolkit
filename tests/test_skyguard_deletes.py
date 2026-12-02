@@ -707,6 +707,11 @@ _REVIEW.update({
                                  "C:/work"),
     "dest-bash-rematch": ("bash", 'BASH_REMATCH="' + _BK + '"; [[ x =~ (x) ]]; mv "' + INSTALL
                           + '/Data/a.esp" "$BASH_REMATCH/"', "C:/work"),
+    # Review of d4d614a.
+    "dest-read-quoted-prompt": ("bash", 'D="' + _BK + '"; n=D; read -p "> " "$n"; mv "' + INSTALL
+                                + '/Data/a.esp" "$D/"', "C:/work"),
+    "dest-read-after-2to1": ("bash", 'D="' + _BK + '"; n=D; read 2>&1 "$n"; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+                             "C:/work"),
 })
 
 

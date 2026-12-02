@@ -345,13 +345,15 @@ def _write_targets(word, rest):
                 tail = r[r.index(flag, 1) + 1:]
                 out.append(tail if tail else (rest[i + 1] if i + 1 < len(rest) else ""))
         return out
-    out, skip = [], False
+    out, skip = [], ""
     for r in rest:
         if skip:                                   # the file or word a bare redirection operator takes
-            skip = False
-            continue
+            if "$" in r and skip.lstrip("0123456789") in ("<", ">", ">>"):
+                out.append(r)                      # fail closed: quotes are gone here, so `read -p "> " "$n"`
+            skip = ""                              # reads `>` as an operator (review of d4d614a, F1); a `<<<`
+            continue                               # here-string's word is always data
         if _REDIRECT.fullmatch(r):
-            skip = True
+            skip = r
             continue
         if _REDIRECT.match(r):                     # a redirection glued to its file (`<f`, `<<<$y`, `2>/dev/null`)
             continue
@@ -362,6 +364,11 @@ def _write_targets(word, rest):
 
 # A redirection operator, alone or glued to its target (review of 4b19003: `read <f "$n"` stopped the scan at `<f`).
 _REDIRECT = re.compile(r"[0-9]{0,2}(?:<<<|<<-?|<>|<&|>&|>>|>\||&>>|&>|<|>)")
+_AMP_REDIRECT = re.compile(r"([0-9]{0,2}[<>])&|&(>>?)|(>)\|")
+
+
+def _unamp(m):
+    return (m.group(1) or m.group(2) or m.group(3)) + " "
 
 
 def bash_hidden_writes(text: str) -> frozenset:
@@ -377,7 +384,9 @@ def bash_hidden_writes(text: str) -> frozenset:
         i = piece.find("((")
         if i >= 0:
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(piece[i:]))
-    for s in _STMT.finditer(t):
+    # `2>&1`, `<&3`, `&>f`, `&>>f` and `>|f` would split a statement at their `&`/`|` (review of d4d614a, F2): spelled
+    # as a plain operator first, so the words after them stay in the statement.
+    for s in _STMT.finditer(_AMP_REDIRECT.sub(_unamp, t)):
         tokens = s.group().split()
         k = 0
         while k < len(tokens) and tokens[k] in _PREFIX_WORDS:            # then, do, !, time, coproc, ...

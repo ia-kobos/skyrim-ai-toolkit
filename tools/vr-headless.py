@@ -881,14 +881,16 @@ def skyrimnet_db_step(st, choice=None):
         # Release review: an earlier `off` held the database and then could not restore the VR files, so the session
         # is still open; the user's answer now goes to the pending decision instead of being ignored.
         try:
-            result = decide_pending_db(choice) if db_pending() else cached
-        except (Refused, ProcessReadError, OSError, RuntimeError, ValueError, KeyError) as e:
-            # A result, never a raise: the VR files are restored whatever happens here (review of d42c0eb, F2). The
-            # pending decision stays for the next answer.
+            if not db_pending():
+                return cached
+            result = decide_pending_db(choice)
+            st["skyrimnet_db_result"] = result
+            save_state(st)
+            return result
+        except Exception as e:  # silent-ok: reported as a held result
+            # A result, never a raise: the VR files are restored whatever happens here (reviews of d42c0eb and
+            # d4d614a: a pending file of the wrong shape, an unwritable state folder). The decision stays pending.
             return {"held": True, "reason": "the answer was not applied ({}: {})".format(type(e).__name__, e)}
-        st["skyrimnet_db_result"] = result
-        save_state(st)
-        return result
     if not db or "skyrimnet_db_result" in st:
         return cached
     if choice == "keep" and st.get("skyrimnet_db_restoring"):
