@@ -9596,6 +9596,33 @@ _R432_BUILT = [
      _BT.format("P-if-false"), "quoted-reading"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-built-" + m[4]) for m in _R432_BUILT]
+
+# ---- 4.3.2 item 11: `cmd /c` sees what the outer shell expanded ----
+_SP, _CC = "tools/skyguard/shellparse.py", _HW + "test_a_variable_the_outer_shell_expands_for_cmd_c_is_judged[{}]"
+_R432_CMDC = [
+    (_SP, '                if self.d != "cmd":\n                    dyn =', '                if False:\n                    dyn =',
+     _CC.format("ps-certain"), "outer-expansion-applied"),
+    (_SP, "            if d and w in sub:\n", "            if False:\n", _CC.format("bash-certain"), "certain-value"),
+    (_SP, "            elif d:\n                w = _OUTER_VAR", "            elif False:\n                w = _OUTER_VAR",
+     _CC.format("ps-unknown"), "unknown-is-unresolved"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-cmdc-" + m[4]) for m in _R432_CMDC]
+
+# ---- 4.3.2 item 10: `off` keeps a SteamVR update of its own null driver instead of downgrading it ----
+_VHT = "tests/test_vr_headless.py::"
+_R432_EMU = [
+    ("tools/vr-headless.py", ' and _steamvr_file(e) and (\n', ' and False and (\n',
+     _VHT + "test_a_steamvr_update_during_the_session_is_kept_not_downgraded", "update-kept"),
+    ("tools/vr-headless.py", '                    e.get("applied_sha256") is not None or e.get("set_aside")):\n',
+     '                    True):\n', _VHT + "test_failed_emulator_swap_and_restore_retain_recovery_for_retry",
+     "only-after-our-change-verified"),
+    ("tools/vr-headless.py", '                    e.get("applied_sha256") is not None or e.get("set_aside")):\n',
+     '                    e.get("applied_sha256") is not None):\n',
+     _VHT + "test_a_steamvr_update_during_the_session_is_kept_not_downgraded", "new-signature-kept"),
+    ("tools/vr-headless.py", '    return "/drivers/null/" in Path(e["path"]).as_posix().lower()\n', '    return True\n',
+     _VHT + "test_a_file_changed_outside_steamvrs_driver_is_still_restored", "only-steamvrs-files"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-emu-" + m[4]) for m in _R432_EMU]
 # Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
 _GMS = [
     ('tools/skyguard/shellparse.py', '        out += spelled\n', '        pass\n',

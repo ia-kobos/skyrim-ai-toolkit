@@ -637,6 +637,34 @@ def test_a_path_built_in_pieces_outside_every_root_stays_allowed(case):
     assert decide(cmd, cwd="C:/work", shell=shell)[0][0] == "allow"
 
 
+# ---- 4.3.2 item 11: bash and PowerShell expand a variable BEFORE `cmd /c` runs the line; cmd read the leftover `$t`
+# as a harmless file of that name.
+_CMD_C = {
+    "ps-certain": ("powershell", "$t='" + _W + "\\Data\\a.esp'; cmd /c del $t", {"S-DEL-INSTALL"}),
+    "bash-certain": ("bash", "t='" + INSTALL + "/Data/a.esp'; cmd //c del \"$t\"", {"S-DEL-INSTALL"}),
+    "ps-one-word": ("powershell", "$t='C:\\t7'; cmd /c \"rd /s /q $t\"", {"S-SAVE-STORE"}),
+    "ps-unknown": ("powershell", "cmd /c rd /s /q $x; echo '" + _W + "'", {"S-DEL-UNRESOLVED"}),
+    "ps-env": ("powershell", "cmd /c del $env:X; echo '" + _W + "'", {"S-DEL-UNRESOLVED"}),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_CMD_C))
+def test_a_variable_the_outer_shell_expands_for_cmd_c_is_judged(case):
+    shell, cmd, rules = _CMD_C[case]
+    got = decide(cmd, cwd="C:/work", shell=shell)
+    assert got[0][0] == "deny" and got[1] == rules, got
+
+
+@pytest.mark.parametrize("shell,cmd", [
+    ("powershell", "$t='C:\\tmp\\x.txt'; cmd /c del $t"),
+    ("powershell", "cmd /c del $x"),
+    ("bash", "cmd //c del \"$TMP/x.txt\""),
+    ("powershell", "cmd /c del '$t'; echo 'C:\\elsewhere'"),
+])
+def test_a_cmd_c_variable_outside_every_root_stays_allowed(shell, cmd):
+    assert decide(cmd, cwd="C:/work", shell=shell)[0][0] == "allow"
+
+
 def test_an_array_append_still_refuses_as_before():
     got = decide('mods=(); mods+=(m); rm -rf "' + INSTALL + '/Data/${mods[@]}"', cwd="C:/work")
     assert got[1] == {"S-DEL-UNRESOLVED"}, got

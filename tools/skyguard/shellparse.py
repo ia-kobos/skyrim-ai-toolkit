@@ -2140,6 +2140,9 @@ def _join_words(words, dialect: str) -> str:
 
 
 _CMD_QUOTE_SPECIAL = frozenset("&<>()@^|")
+# An expansion the outer shell does before `cmd /c` (item 11): `$t`, `${t}`, `$env:t` (as `%env%:t`), `$(...)` and
+# backticks, each as a cmd variable: unresolved.
+_OUTER_VAR = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]{0,255})\}?|\$\(|`")
 
 
 def _cmd_c_lines(line: str, s_flag: bool) -> List[str]:
@@ -3010,6 +3013,21 @@ class _Resolver:
         self.emit(p, k + 1)
         return self.made
 
+    def _outer_expanded(self, words, dyn):
+        """4.3.2 item 11: bash or PowerShell expands its variables BEFORE `cmd /c` sees the line (`$t='<install>\\Data\\
+        a.esp'; cmd /c del $t` deletes the plugin), while cmd reads a leftover `$t` as a file of that name. A word whose
+        value is certain (Exec.subst) is that value; any other expansion in a dynamic word becomes a cmd variable
+        (`%t%`), so the delete it names is unresolved instead of a harmless relative name."""
+        sub = dict(self.ctx.subst)
+        out = []
+        for w, d in zip(words, dyn):
+            if d and w in sub:
+                w = sub[w]
+            elif d:
+                w = _OUTER_VAR.sub(lambda m: "%" + (m.group(1) or "x") + "%", w)
+            out.append(w)
+        return out
+
     def _cmd_shell(self, k):
         v, n = self.v, len(self.v)
         j = k + 1
@@ -3019,6 +3037,9 @@ class _Resolver:
             head = lw[1:] if lw.startswith("//") else lw
             if head[:2] in ("/c", "/k", "/r"):
                 rest = ([v[j][len(lw) - len(head) + 2:]] if len(head) > 2 else []) + list(v[j + 1:])
+                if self.d != "cmd":
+                    dyn = ([self.y[j]] if len(head) > 2 else []) + list(self.y[j + 1:])
+                    rest = self._outer_expanded(rest, dyn)
                 line = _join_words(rest, "cmd")
                 if len(rest) > 1 and line.lstrip().startswith('"'):
                     # Coordinator ruling on the lane-A probe: `cmd /s /c "rd /s /q "C:\x y\Data""`. The caller split the

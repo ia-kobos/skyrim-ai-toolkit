@@ -93,7 +93,8 @@ The emulator driver (tools/vr-emu-driver/) is never shipped: `python tools/vr-em
 official SkyrimVR Devkit v2.0.1 package from its pinned release commit and verifies its hashes. `emu on` (Steam and
 SteamVR closed: they hold the driver files) swaps it in for SteamVR's null driver files, backed up and verified the
 same way, sets the Devkit's mouse look off in an existing %LOCALAPPDATA%/SkyrimVR Devkit/Actions/controls.txt, and
-sets aside a stale Valve driver_null.dll.sig; `emu off` (and `off`) restore all of it. `run` adopts a session
+sets aside a stale Valve driver_null.dll.sig; `emu off` (and `off`) restore all of it, except a null-driver file
+SteamVR itself updated during the session (that newer stock file stays; the pre-session copy stays in the backup). `run` adopts a session
 prepared by `on` + `emu on`, so the background desktop (which needs Steam open) can still use the emulator.
 
 Headless is for pose-independent tests. It is NOT valid for anything that depends on where the head and hands are
@@ -700,6 +701,11 @@ def emu_entries(st) -> list:
     return [emu] if isinstance(emu, dict) else list(emu)       # a pre-4.0 state recorded one entry
 
 
+def _steamvr_file(e) -> bool:
+    """A file of SteamVR's own null driver (`<SteamVR>/drivers/null/...`) that `emu on` swapped or set aside."""
+    return "/drivers/null/" in Path(e["path"]).as_posix().lower()
+
+
 def restore_entries(entries) -> list:
     """Put each recorded file back from its backup and verify it. Returns the problems (empty = all verified)."""
     problems = []
@@ -712,6 +718,15 @@ def restore_entries(entries) -> list:
             if not bak.is_file() or sha(bak) != want:
                 problems.append("{}: its backup {} is missing or does not match the recorded hash; restore it by "
                                 "hand".format(live, bak))
+                continue
+            if current is not None and current != e.get("applied_sha256") and _steamvr_file(e) and (
+                    e.get("applied_sha256") is not None or e.get("set_aside")):
+                # 4.3.2: SteamVR updated its own null driver during the session (a new driver_null.dll, a new .sig).
+                # That is the newer stock file: putting the pre-session copy back would downgrade SteamVR's driver.
+                # Only after OUR change of that file verified (or it was set aside): a swap that failed half way left
+                # its own bytes, which go back to stock as before.
+                print("  {} was updated by SteamVR during the session; the new version stays (the pre-session copy "
+                      "is kept at {})".format(live, bak))
                 continue
             if current is not None and current != e.get("applied_sha256"):
                 # Changed AFTER `on` (an OpenComposite update, a SteamVR settings change): keep those bytes before

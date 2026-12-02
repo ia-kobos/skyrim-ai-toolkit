@@ -270,6 +270,33 @@ def test_emu_needs_a_fetch_swaps_the_driver_and_is_restored_by_off(tree, capsys)
     assert snapshot(tree) == before
 
 
+def test_a_steamvr_update_during_the_session_is_kept_not_downgraded(tree, capsys):
+    """4.3.2: SteamVR updates itself while Steam is open (background sessions need it open), replacing the swapped-in
+    driver and writing a new signature. `off` keeps those newer stock files and restores everything else."""
+    mod = tree["mod"]
+    mod.main(["on"])
+    fetch_package(tree)
+    stock_manifest = tree["manifest"].read_bytes()
+    assert mod.main(["emu", "on"]) == 0
+    tree["null"].write_bytes(b"stock null driver, newer build")       # what the update wrote
+    tree["sig"].write_bytes(b"signature of the newer build")
+    assert mod.main(["off"]) == 0
+    assert tree["null"].read_bytes() == b"stock null driver, newer build"
+    assert tree["sig"].read_bytes() == b"signature of the newer build"
+    assert tree["manifest"].read_bytes() == stock_manifest, "a file the update did not touch goes back to stock"
+    assert "updated by SteamVR during the session" in capsys.readouterr().out
+    assert tree["dll"].read_bytes() == OC_BYTES, "the rest of the install is restored as before"
+
+
+def test_a_file_changed_outside_steamvrs_driver_is_still_restored(tree):
+    """The control: only SteamVR's own null-driver files are kept; the game's openvr_api.dll goes back as before."""
+    mod = tree["mod"]
+    mod.main(["on"])
+    tree["dll"].write_bytes(b"something else wrote this")
+    assert mod.main(["off"]) == 0
+    assert tree["dll"].read_bytes() == OC_BYTES
+
+
 def test_emu_refuses_a_package_that_is_not_the_pinned_build(tree, capsys):
     """Twin vr-headless-emu-pin-unchecked: a fetched DLL that does not hash to the pin is never swapped in."""
     mod = tree["mod"]
