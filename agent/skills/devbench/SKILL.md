@@ -145,6 +145,12 @@ not a hang) · **hung** (frame frozen *and* `pendingTasks` piling up while `last
 of chasing phantom results. On older DevBench the wrapper falls back to the legacy frame diff and says
 so. MCP clients get the same signal as `inspect kind=health`.
 
+**Live Skyrim VR with menus open.** Use DevBench REST first. Its `blockedBy` field reports open
+menus. Check the exact operation, response, and resulting game state before asking the user to
+unpause. The [verified REST workflow](../../../KNOWLEDGEBASE.md#devbench-with-menus-open) gives
+examples for inspection, console commands, and Papyrus readback. Apply the same approach to other
+live operations and honor the project's safety rules and actual tool refusals.
+
 **Standing practice — automate the test, don't delegate it.** On any in-game problem, ask "how do I
 test this myself instead of asking the user to?" Build a *parameterized* harness (a global Papyrus
 function callable via `call`, logging to a file you read off disk) rather than a one-shot, so sweeping

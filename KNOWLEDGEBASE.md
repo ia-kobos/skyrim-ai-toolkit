@@ -1787,19 +1787,34 @@ before your first live session — several of these cost a force-killed game to 
   `inspect` — a tool call is dispatched onto the very main thread the deadlock freezes, so it 504s
   and tells you nothing, while `health` keeps answering and shows `pendingTasks` piling up.
 
-### Paused-game semantics (in a menu)
-- **READ tools work while paused** — `inspect state/vm/scene/player/effects/refs` are fine, which
-  makes pause useful for a leisurely inspection.
-- **WRITE/act tools do NOT process while paused.** `console exec` only *queues* (commands run on the
-  game thread, landing a frame later); Papyrus `OnUpdate` does not fire. Do not mistake a paused game
-  for a logic failure.
-- Shader-state probes report **false negatives while paused** (playback is frozen), so a
-  "shader not playing" reading taken in a menu is meaningless. Check unpaused.
-- **A game-modal message box pauses the simulation while every read still succeeds.** MEASURED on one
-  install: after a load, a mod's message box was up; Papyrus calls and reference inspection returned
-  normally while nothing in the world moved. Before taking a baseline or timing anything, check for an open
-  menu or message box, deal with it deliberately (read its buttons before choosing one), and confirm with
-  `GET /api/health` that `frame` advances. A successful call proves the call ran, not that the game is running.
+### DevBench with menus open
+
+Use DevBench over loopback for live game work. On Skyrim VR with DevBench 1.39.0, direct REST
+inspection, console commands, and some native Papyrus calls worked with the Journal, quick menu,
+or inventory open. `blockedBy` reports open menus. Judge completion by the operation's response
+and by reading its effect in-game. Another bridge may enforce its own pause constraints.
+
+- Check `GET /api/health` twice, then `POST /api/tool/inspect` with `{"kind":"state"}`. At the
+  configured loopback port (VR defaults to 8921), confirm the expected process, a loaded save, and a
+  responsive game thread with a stable lifecycle. `Utility.IsInMenuMode` distinguishes simulation
+  pause from an overlay such as the in-world activation prompt. Handle a load, save, or hung
+  thread before making a live change.
+- Find nearby actors with `POST /api/tool/inspect` and
+  `{"kind":"refs","formType":"ACHR","radius":8000}`. Resolve the exact live reference. For console
+  actions use `POST /api/tool/console` with `action: "exec"` and `capture: true`. Send
+  `prid <ref>` and the action as separate, consecutive calls. The dotted `<ref>.<command>`
+  syntax did not resolve on the tested route. Use `sqv <quest>` to read quest variables.
+- For a requested kill and disable, issue `kill` and confirm `Actor.IsDead` before disabling the
+  same reference. Verify `ObjectReference.IsDisabled` after disable or enable. Read these values
+  with `POST /api/tool/papyrus` using `action: "call"`, `args: []`, and the exact
+  `self: {"form":"0x<ref>"}`. For `moveto player`, re-read the actor's cell and position.
+  A console kill succeeded in a paused case where a Papyrus `Actor.Kill` call returned without
+  changing health. Read the target again before retrying an uncertain result.
+- For other operations, check the exact supported route and whether its result needs simulation
+  time. Papyrus `OnUpdate` timers, AI movement, and follow-on package behavior may wait until
+  gameplay resumes. Shader playback checks can give false negatives during a simulation pause.
+  Read a modal's buttons before acting on it. Apply the project's save/load, ownership, and
+  safety rules throughout.
 
 ### Don't wreck the live session you're testing in
 - **Heavy/global console commands can CTD a big load order.** A full `smp reset` reliably crashed a
