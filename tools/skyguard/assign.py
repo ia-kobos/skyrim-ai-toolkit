@@ -325,6 +325,8 @@ _HIDDEN_FORMS = re.compile(r"\$\{(" + _IDENT + r"):?="                  # ${N:=v
                            r"|(?<![\w$])(" + _IDENT + r")\+="                     # N+=x, N+=(..)
                            r"|(?<![\w$])(" + _IDENT + r")=\("                     # N=(..)
                            r"|\{(" + _IDENT + r")\}[<>]")                         # exec {N}>f
+_PLAIN_WRITE = re.compile(r"(?<![\w$])(" + _IDENT + r")=(?![=(])")    # every `N=` (also after then/do/{/X=1 ...)
+ANY_NAME = "*"                                                       # a writer whose target name is itself a variable
 
 
 def bash_hidden_writes(text: str) -> frozenset:
@@ -332,7 +334,7 @@ def bash_hidden_writes(text: str) -> frozenset:
     N=value` with no option): read/mapfile/getopts/declare -n/for/select/let/unset/export N/..., printf -v, wait -p,
     `${N:=}`, `N+=`, arrays, `exec {N}>`, and any name inside `(( ))`. An over-count only loses a guess."""
     t = normalize(text)
-    out = set()
+    out, plain = set(), set()
     for m in _HIDDEN_FORMS.finditer(t):
         out.add(next(g for g in m.groups() if g).lower())
     for p in _PIECE.finditer(t):
@@ -340,16 +342,24 @@ def bash_hidden_writes(text: str) -> frozenset:
         i = piece.find("((")
         if i >= 0:
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(piece[i:]))
+    for m in _PLAIN_WRITE.finditer(t):                                   # N= written twice: which one reaches the use?
+        name = m.group(1).lower()
+        out.add(name) if name in plain else plain.add(name)
     for s in _STMT.finditer(t):
-        word, rest = _command_word(s.group().split())
+        tokens = s.group().split()
+        if tokens[:1] == ["coproc"] and len(tokens) > 1:
+            out.add(tokens[1].lower())                                   # `coproc D { ...; }` writes D
+        word, rest = _command_word(tokens)
         # `export D="a b"` reads as `export D=a b` here (quotes are gone), so a plain statement is one whose first word
         # is `N=` and that has no option: a bare name in it (`export D=a B`) keeps its value.
         if word in _PLAIN_KW and rest and _PLAIN_WORD.match(rest[0]) and not any(r.startswith("-") for r in rest):
             continue
         if (word in _HIDDEN_KW or (word == "printf" and any(_PRINTF_V.match(r) for r in rest))
                 or (word == "wait" and any(_WAIT_P.match(r) for r in rest))):
+            if any("$" in r for r in rest):
+                out.add(ANY_NAME)                                        # `printf -v "$n"`: any name may be written
             out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(" ".join(rest)))
-    return frozenset(out)
+    return frozenset(out | SPECIAL)                                      # REPLY, MAPFILE, OPTARG, OLDPWD, ...
 
 
 # 4.3.2 (item 9): a path built in pieces. `$t='C:\x'; $t+='\Skyrim VR'; Remove-Item $t -Recurse` (also bash `t+=`,
@@ -361,8 +371,9 @@ _APPENDED = re.compile(r"(?<![\w$])\$?\{?(" + _IDENT + r")\}?[ \t]{0,64}\+=(?!\(
 _SELF_CONCAT = re.compile(r"(?<![\w$])\$?(" + _IDENT + r")[ \t]{0,64}=[ \t]{0,64}[\"(]?[ \t]{0,64}\$(?:\{(" + _IDENT
                           + r")\}|(" + _IDENT + r")(?![\w]))", re.IGNORECASE)
 _LIT = r"(?:'([^'\n]{0,512})'|\"([^\"$`\n]{0,512})\"|([^\s;&|\"'`()$+]{1,512}))"
-MAX_APPENDED_NAMES = 8
+MAX_APPENDED_NAMES = 16
 MAX_VALUES = 16
+MAX_TEXT = 20000                               # characters: the readings are full-text copies (bounded memory/time)
 
 
 def _writes_in_order(t: str, name: str):
@@ -389,32 +400,36 @@ def _writes_in_order(t: str, name: str):
     return out
 
 
-def append_readings(text: str) -> list:
+def append_readings(text: str):
     """The command text with each variable built in pieces (see above) replaced by each value it may hold: every base
     value, with each later append applied or not, in order. Bounded: MAX_APPENDED_NAMES names, MAX_VALUES values each.
     Both dialects' spellings are read in any command (an extra reading only adds a refusal)."""
+    if len(text) > MAX_TEXT:
+        return                                 # bounded cost: a huge command keeps only the plain fallback
     names = []
     for m in _APPENDED.finditer(text):
         names.append(m.group(1))
     for m in _SELF_CONCAT.finditer(text):
         if m.group(1).lower() == (m.group(2) or m.group(3)).lower():
             names.append(m.group(1))
-    out = []
     for name in list(dict.fromkeys(n.lower() for n in names))[:MAX_APPENDED_NAMES]:
-        values = [""]                          # a value set elsewhere (`read t`) is unknown: appends alone still count
+        values, full = [""], ""                # a value set elsewhere (`read t`) is unknown: appends alone still count
         for kind, lit in _writes_in_order(text, name):
             if kind == "set":
                 if lit is not None:
                     values = values + [lit]    # a write that may not run (`if`) keeps the earlier values too
+                    full = lit
             elif lit:
                 values = values + [v + lit for v in values]
-            values = list(dict.fromkeys(values))[:MAX_VALUES]
+                full += lit
+            # Bounded, but the value with every write applied in order always stays (release review: the 16 kept
+            # were the EARLIEST combinations, so a fifth append lost the whole path).
+            values = list(dict.fromkeys([full] + values))[:MAX_VALUES]
         ref = re.compile(r"\$(?:\{" + re.escape(name) + r"\}|" + re.escape(name) + r"(?![\w]))", re.IGNORECASE)
         for v in values:
             if v:                              # bare for `"$t/Data"`, quoted for `$t + 'rim VR'` (joined later)
-                out.append(ref.sub(lambda _m, v=v: v, text))
-                out.append(ref.sub(lambda _m, v=v: "'" + v + "'", text))
-    return out
+                yield ref.sub(lambda _m, v=v: v, text)
+                yield ref.sub(lambda _m, v=v: "'" + v + "'", text)
 
 
 # ------------------------------------------------------------------------------------------------- values

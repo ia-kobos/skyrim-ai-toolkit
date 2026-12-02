@@ -6,7 +6,7 @@ save's point). The run's lifecycle therefore backs the database folder up before
 after the game exits.
 
 - Files are copied, never opened by SQLite: no reader takes a lock on a database the game might use.
-- Every call takes `idle`, a function that raises while a game or VR process runs. It is called before the first
+- Every call takes `idle`, a function that raises while the game runs. It is called before the first
   file is touched and again just before the files are replaced, so nothing here runs beside a game.
 - Nothing SkyrimNet is installed: every call is a no-op.
 - Nothing is deleted. What the run left is copied or moved into a `kept` folder before the backup goes back.
@@ -44,6 +44,25 @@ def _sha(path):
 
 def _files(folder):
     return {p.name: p for p in folder.iterdir() if p.is_file()}
+
+
+def _move(src, dst):
+    """Move a file aside, across drives too: the kept folder may be on another drive than the game (os.replace then
+    fails with WinError 17, and every later restore failed the same way)."""
+    shutil.move(str(src), str(dst))
+
+
+def _replace(src, dst, tries=6):
+    """os.replace inside SkyrimNet's folder, retried briefly while another program (antivirus, the indexer) holds the
+    target; a game holding it keeps refusing, which leaves the restore for the next `off` to finish."""
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.25)
 
 
 def take(root, store, idle):
@@ -109,8 +128,9 @@ def restore(record, kept_dir, idle, last_seen=None, force=False, session_intact=
         if not backup.is_file() or _sha(backup) != digest:
             raise RuntimeError("SkyrimNet database backup missing or corrupt: " + str(backup))
     if not force and not session_intact and last_seen is not None:
-        late = [n for n in differ + extra
-                if (folder / n).is_file() and (folder / n).stat().st_mtime > last_seen + SEEN_MARGIN_S]
+        late = [n for n in differ + extra       # a staged copy an interrupted restore left is this tool's own file
+                if not n.endswith(PART) and (folder / n).is_file()
+                and (folder / n).stat().st_mtime > last_seen + SEEN_MARGIN_S]
         if late:
             raise Held("SkyrimNet's database changed after the test game was last seen ({}): {}. Restoring could "
                        "undo your own play, so it was left as it is.".format(
@@ -134,12 +154,12 @@ def restore(record, kept_dir, idle, last_seen=None, force=False, session_intact=
         on_first_change()
     for name in extra:  # a file the run created (a database, a journal): moved aside, never deleted
         if not name.endswith(PART):
-            os.replace(folder / name, kept_dir / name)
+            _move(folder / name, kept_dir / name)
     for part, target in staged:
-        os.replace(part, target)
+        _replace(part, target)
     for name in extra:  # a staged copy left by an earlier interrupted restore
         if name.endswith(PART) and (folder / name).is_file():
-            os.replace(folder / name, kept_dir / name)
+            _move(folder / name, kept_dir / name)
     differ_after, extra_after = changed(record)
     if differ_after or extra_after:
         raise RuntimeError("SkyrimNet database restore did not verify: " + ", ".join(differ_after + extra_after))
@@ -156,6 +176,11 @@ def keep(record, kept_dir, idle):
     kept_dir.mkdir(parents=True, exist_ok=True)
     folder = Path(record["folder"])
     for name in differ + extra:
+        if name.endswith(PART):
+            continue
         if (folder / name).is_file():
             shutil.copy2(folder / name, kept_dir / name)
+    for name in extra:  # a staged copy an interrupted restore left is this tool's, not SkyrimNet's: out of its folder
+        if name.endswith(PART) and (folder / name).is_file():
+            _move(folder / name, kept_dir / name)
     return {"restored": False, "kept_current": True, "changed": differ, "added": extra, "copy": str(kept_dir)}

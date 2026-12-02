@@ -313,3 +313,109 @@ def test_an_orderly_stop_records_a_sighting_before_and_after_the_quit(net, world
     assert world.quits, "the game was quit in order"
     assert len(seen) >= 2, seen
     assert files(net["db"]) == net["before"]
+
+
+# ---- 4.3.2 release review (vr-headless)
+def test_what_the_run_left_is_moved_aside_across_drives(net, monkeypatch):
+    """The kept folder sits beside the toolkit, the database beside the game: on two drives os.replace between them
+    fails (WinError 17), and every later restore failed the same way."""
+    import errno
+    mod = net["mod"]
+    real_replace, real_rename = os.replace, os.rename
+
+    def one_drive_only(real):
+        def move(src, dst):
+            if Path(src).parent.resolve() != Path(dst).parent.resolve():
+                raise OSError(errno.EXDEV, "not the same device")
+            return real(src, dst)
+        return move
+    mod.main(["on"])
+    play(net)
+    (net["db"] / "SkyrimNet-333.db-journal").write_bytes(b"a journal the run left")
+    monkeypatch.setattr(os, "replace", one_drive_only(real_replace))
+    monkeypatch.setattr(os, "rename", one_drive_only(real_rename))
+    assert mod.main(["off"]) == 0
+    assert files(net["db"]) == net["before"]
+    assert list((net["tmp"] / "state").rglob("SkyrimNet-333.db-journal"))
+
+
+def test_without_the_openvr_swap_a_late_change_is_held(net, capsys):
+    """Release review: without OpenComposite in the game folder `on` swaps nothing there, and the settings file alone
+    does not stop normal play through another runtime; the session is not vouched for, so a late change is held."""
+    mod = net["mod"]
+    (net["game"] / "openvr_api.dll").write_bytes(b"MZ Valve's own openvr_api.dll")
+    assert mod.main(["on"]) == 0
+    assert "not OpenComposite; left alone" in capsys.readouterr().out
+    play(net, late=True)
+    assert mod.main(["off"]) == 4
+    assert (net["db"] / "SkyrimNet-111.db").read_bytes() == b"changed by the test game"
+
+
+def _guard(net):
+    return net["mod"].skyrimnet_db_guard
+
+
+def test_a_staged_copy_left_by_an_interrupted_restore_is_never_a_late_change(net):
+    guard = _guard(net)
+    record = guard.take(net["tmp"] / "game", net["tmp"] / "store", lambda: None)
+    play(net)
+    part = net["db"] / ("SkyrimNet-111.db" + guard.PART)
+    part.write_bytes(b"staged earlier")
+    later = time.time() + 100000
+    os.utime(part, (later, later))
+    result = guard.restore(record, net["tmp"] / "kept", lambda: None, last_seen=time.time())
+    assert result["restored"] and files(net["db"]) == net["before"]
+
+
+def test_keep_moves_a_leftover_staged_copy_out_of_skyrimnets_folder(net):
+    guard = _guard(net)
+    record = guard.take(net["tmp"] / "game", net["tmp"] / "store", lambda: None)
+    part = net["db"] / ("SkyrimNet-111.db" + guard.PART)
+    part.write_bytes(b"staged earlier")
+    guard.keep(record, net["tmp"] / "kept", lambda: None)
+    assert not part.exists() and (net["tmp"] / "kept" / part.name).is_file()
+
+
+def _held_with_vr_restore_failing_once(net, monkeypatch):
+    mod = net["mod"]
+    mod.main(["on"])
+    repair_vr_by_hand(net)
+    play(net, late=True)
+    real = mod.restore_entries
+    monkeypatch.setattr(mod, "restore_entries", lambda entries, *a: ["fixture: a file is held"])
+    assert mod.main(["off"]) == 3                                   # held, and the VR restore did not verify
+    monkeypatch.setattr(mod, "restore_entries", real)
+    return mod
+
+
+def test_a_decision_given_while_the_session_is_still_open_is_applied(net, monkeypatch, capsys):
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    assert mod.main(["off", "--skyrimnet-db", "keep"]) == 0
+    assert not (net["tmp"] / "state" / mod.DB_PENDING).exists()
+    assert (net["db"] / "SkyrimNet-111.db").read_bytes() == b"changed by the test game"
+    assert "kept as it is" in capsys.readouterr().out
+
+
+def test_run_refuses_to_adopt_a_session_whose_database_decision_is_pending(net, monkeypatch, capsys):
+    mod = _held_with_vr_restore_failing_once(net, monkeypatch)
+    capsys.readouterr()
+    assert mod.main(["run", "--desktop", "background"]) == 2
+    assert "waiting for your decision" in capsys.readouterr().err
+
+
+def test_a_briefly_held_database_file_is_replaced_on_a_retry(net, monkeypatch):
+    """An antivirus or indexer holding the file for a moment (WinError 5/32) no longer stops the restore half way."""
+    guard = _guard(net)
+    record = guard.take(net["tmp"] / "game", net["tmp"] / "store", lambda: None)
+    play(net)
+    real, calls = os.replace, []
+
+    def held_once(src, dst):
+        calls.append(dst)
+        if len(calls) == 1:
+            raise PermissionError(32, "being used by another process")
+        return real(src, dst)
+    monkeypatch.setattr(guard.time, "sleep", lambda s: None)
+    monkeypatch.setattr(os, "replace", held_once)
+    assert guard.restore(record, net["tmp"] / "kept", lambda: None)["restored"]
+    assert files(net["db"]) == net["before"] and len(calls) >= 2

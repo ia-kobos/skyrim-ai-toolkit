@@ -52,9 +52,10 @@ With Steam and SteamVR closed (they hold the driver files), after `on`:
   the toolkit never starts that frontend; this is the second lock. A missing file is left missing.
 
 Every file is backed up and hash-verified first; `emu off` and `off` restore all of them
-byte-exact. One exception (4.3.2): when SteamVR updates its null driver during the session
-(Steam is open for background sessions), the newer stock `driver_null.dll` or `.sig` it wrote
-stays, rather than being downgraded to the pre-session copy, which is kept in the backup. The package's other files (`devkit_version.txt`, the `.sha256` sidecar, licence
+byte-exact. One exception (4.3.2): when SteamVR's Steam build id (`appmanifest_250820.acf`)
+changed during the session (Steam is open for background sessions), the null-driver files it
+rewrote stay, rather than being downgraded to the pre-session copies, which are kept in the
+backup. Without a readable build change every file goes back as before. The package's other files (`devkit_version.txt`, the `.sha256` sidecar, licence
 copies) are for upstream's frontend and are not installed.
 
 ## Fetch

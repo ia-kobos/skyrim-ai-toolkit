@@ -28,6 +28,11 @@ What `on` changes, and nothing else:
     by SteamVR's own openvr_api.dll. A Valve openvr_api.dll is left alone.
   * --park: OpenComposite's own SKSE plugins (Data/SKSE/Plugins/OCUnleashedSKSE.dll, OpenCompositeInput.dll),
     which expect OpenComposite, are moved into the run's backup folder for the session.
+  * Nothing of SkyrimNet's is changed, but when it is installed its database folder is COPIED (never opened) into
+    <state>/skyrimnet-db-store (content-addressed; it grows by one copy of each database the user changed between
+    runs, and nothing prunes it), so `off` can put the test's changes back. A change made after the test game was
+    last seen running is held for the user (`off --skyrimnet-db restore|keep`; exit 4). A manual on / launch / off
+    records no sightings, so any SkyrimNet write more than 2 min after `on` is held for that decision.
 BEFORE changing anything, every file is copied to the backup area, hashed, the copies verified, and a state file
 written. If any step fails, everything is put back from those copies before the tool exits. `on` refuses a
 steamvr.vrsettings that ALREADY forces the null driver: `off` would faithfully restore a headless setup, and
@@ -101,7 +106,8 @@ Headless is for pose-independent tests. It is NOT valid for anything that depend
 (HIGGS, VRIK, PLANCK, hand collision): the null HMD and the emulated controllers are not a person.
 
 Exit: 0 done | 2 refused or failed (with the reason; anything changed has been put back, or the message says the
-session is kept) | 3 `off` could not verify a restore (the backups are kept; see the message).
+session is kept) | 3 `off` could not verify a restore (the backups are kept; see the message) | 4 VR is restored but
+SkyrimNet's database waits for `off --skyrimnet-db restore|keep` (`off`, `run`).
 """
 
 from __future__ import annotations
@@ -701,13 +707,36 @@ def emu_entries(st) -> list:
     return [emu] if isinstance(emu, dict) else list(emu)       # a pre-4.0 state recorded one entry
 
 
-def _steamvr_file(e) -> bool:
-    """A file of SteamVR's own null driver (`<SteamVR>/drivers/null/...`) that `emu on` swapped or set aside."""
-    return "/drivers/null/" in Path(e["path"]).as_posix().lower()
+_BUILDID = re.compile(r'"buildid"\s+"(\d+)"')
 
 
-def restore_entries(entries) -> list:
-    """Put each recorded file back from its backup and verify it. Returns the problems (empty = all verified)."""
+def steamvr_build(steamvr: Path):
+    """SteamVR's Steam build id (its appmanifest_250820.acf), or None when it cannot be read."""
+    try:
+        m = _BUILDID.search((steamvr.parents[1] / "appmanifest_250820.acf").read_text(encoding="utf-8",
+                                                                                     errors="replace"))
+    except (OSError, IndexError):
+        return None
+    return m.group(1) if m else None
+
+
+def steamvr_updated(st) -> frozenset:
+    """The emulator-swapped null-driver files to leave as they are because SteamVR itself was updated during the
+    session (release review of f3ae63a: a changed file alone is no evidence of an update). Empty unless the build id
+    recorded at `emu on` and the one now are both readable and differ."""
+    before = st.get("emu_steamvr_build")
+    try:
+        now = steamvr_build(paths()["steamvr"])
+    except Refused:
+        now = None
+    if not before or not now or before == now:
+        return frozenset()
+    return frozenset(e["path"] for e in emu_entries(st) if not e.get("controls"))
+
+
+def restore_entries(entries, steamvr_update=frozenset()) -> list:
+    """Put each recorded file back from its backup and verify it. Returns the problems (empty = all verified).
+    steamvr_update: paths SteamVR's own update may have rewritten (steamvr_updated); a changed one is left as is."""
     problems = []
     for e in entries:
         live, bak, want = Path(e["path"]), Path(e["backup"]), e["sha256"]
@@ -719,14 +748,14 @@ def restore_entries(entries) -> list:
                 problems.append("{}: its backup {} is missing or does not match the recorded hash; restore it by "
                                 "hand".format(live, bak))
                 continue
-            if current is not None and current != e.get("applied_sha256") and _steamvr_file(e) and (
+            if current is not None and current != e.get("applied_sha256") and e["path"] in steamvr_update and (
                     e.get("applied_sha256") is not None or e.get("set_aside")):
-                # 4.3.2: SteamVR updated its own null driver during the session (a new driver_null.dll, a new .sig).
-                # That is the newer stock file: putting the pre-session copy back would downgrade SteamVR's driver.
-                # Only after OUR change of that file verified (or it was set aside): a swap that failed half way left
-                # its own bytes, which go back to stock as before.
-                print("  {} was updated by SteamVR during the session; the new version stays (the pre-session copy "
-                      "is kept at {})".format(live, bak))
+                # 4.3.2: SteamVR's build id changed during the session and it rewrote its own null driver (a new
+                # driver_null.dll, a new .sig): the newer stock file stays, or SteamVR would be downgraded. Only after
+                # OUR change of that file verified (or it was set aside): a swap that failed half way left its own
+                # bytes, which go back to stock as before.
+                print("  {} was updated by SteamVR during the session (its build changed); the new version stays "
+                      "(the pre-session copy is kept at {})".format(live, bak))
                 continue
             if current is not None and current != e.get("applied_sha256"):
                 # Changed AFTER `on` (an OpenComposite update, a SteamVR settings change): keep those bytes before
@@ -797,16 +826,20 @@ def game_last_seen(st) -> float:
 def session_intact(st) -> bool:
     """True while every file `on` changed still holds what `on` wrote, so normal VR play was impossible since then and
     whatever changed SkyrimNet's database was the test. SteamVR rewrites steamvr.vrsettings when it exits, so after a
-    run this is usually False, and the game sightings decide instead."""
-    checked = 0
+    run this is usually False, and the game sightings decide instead. Release review of 1e0285e: only when `on`
+    replaced the game's openvr_api.dll (OpenComposite) and that swap is still in place. Without that swap (VR not
+    reached through the game's own OpenComposite, e.g. a machine-wide runtime) the settings file alone does not stop
+    normal play, so this is False."""
+    checked, swapped = 0, False
     for e in st.get("files", []):
-        if "applied_sha256" not in e:
+        if e.get("applied_sha256") is None:
             continue
         live = Path(e["path"])
         if (sha(live) if live.is_file() else None) != e["applied_sha256"]:
             return False
         checked += 1
-    return checked > 0
+        swapped = swapped or live.name.lower() == "openvr_api.dll"
+    return checked > 0 and swapped
 
 
 def db_pending():
@@ -841,11 +874,24 @@ def skyrimnet_db_step(st, choice=None):
     session_intact can still vouch for the test; VR is restored whatever happens here. A late change it cannot
     attribute to the test (Held), or any failure, becomes a pending decision: `on` refuses until the user answers."""
     db = st.get("skyrimnet_db")
+    cached = st.get("skyrimnet_db_result")
+    if cached and cached.get("held") and choice and db_pending():
+        # Release review: an earlier `off` held the database and then could not restore the VR files, so the session
+        # is still open; the user's answer now goes to the pending decision instead of being ignored.
+        result = decide_pending_db(choice)
+        st["skyrimnet_db_result"] = result
+        save_state(st)
+        return result
     if not db or "skyrimnet_db_result" in st:
-        return st.get("skyrimnet_db_result")
+        return cached
     if choice == "keep" and st.get("skyrimnet_db_restoring"):
-        raise Refused("an earlier restore of SkyrimNet's database was interrupted, so its files may not belong "
-                      "together; run `off` without --skyrimnet-db keep")
+        # A result, not a refusal: the VR files are restored whatever happens here (release review).
+        result = {"held": True, "reason": "an earlier restore of SkyrimNet's database was interrupted, so its files "
+                  "may not belong together; run `off --skyrimnet-db restore`"}
+        _write_db_pending(st, result["reason"], True)
+        st["skyrimnet_db_result"] = result
+        save_state(st)
+        return result
     kept = state_dir() / st["since"] / ("skyrimnet-db-after-" + _stamp())
 
     def mark():
@@ -1075,7 +1121,7 @@ def cmd_off(skyrimnet_db=None) -> int:
                       "them), then `off`".format(", ".join(sorted({x["ProcessName"] for x in alive})) + " is"))
     db_result = skyrimnet_db_step(st, skyrimnet_db)
     entries = list(st.get("files", [])) + emu_entries(st)
-    problems = restore_entries(entries)
+    problems = restore_entries(entries, steamvr_updated(st))
     if problems:
         print("ERROR: restore did not verify; the state file and backups are kept:", file=sys.stderr)
         for pr in problems:
@@ -1140,6 +1186,7 @@ def cmd_emu(arg) -> int:
             entries.append({"path": str(controls), "backup": str(bak / "controls.txt"),
                             "sha256": backup(controls, bak / "controls.txt"), "controls": True})
         st["emu"] = entries
+        st["emu_steamvr_build"] = steamvr_build(p["steamvr"])
         save_state(st)                             # every emulator backup recorded before the first swap
         try:
             for e in entries:
@@ -1179,12 +1226,13 @@ def cmd_emu(arg) -> int:
             raise Refused("{}; cannot establish that the emulator is idle".format(e))
         if busy:
             raise Refused("the session still runs; use `stop` before restoring the emulator")
-        problems = restore_entries(emu_entries(st))
+        problems = restore_entries(emu_entries(st), steamvr_updated(st))
         if problems:
             for pr in problems:
                 print("ERROR: " + pr, file=sys.stderr)
             return 3
         st.pop("emu")
+        st.pop("emu_steamvr_build", None)
         st.pop("emu_recovery_pending", None)
         save_state(st)
         print("stock null driver restored -- hash verified")
@@ -1496,6 +1544,10 @@ def cmd_run(desktop, park=False, emu=False, force=False) -> int:
     if emu and desktop == "background" and not (st or {}).get("emu"):
         raise Refused("`run --desktop background --emu` cannot prepare the driver: installing it needs Steam closed and a "
                       "background session needs Steam open. Close Steam, run `emu on`, open Steam, then run this again")
+    if st and (db_pending() or "skyrimnet_db_result" in st):
+        # Release review: `on` refuses while a decision is pending; adopting a kept session must too.
+        raise Refused("SkyrimNet's database is waiting for your decision from an earlier session; run `vr-headless "
+                      "off --skyrimnet-db restore` or `keep` first")
     error = None
     try:
         if not st:

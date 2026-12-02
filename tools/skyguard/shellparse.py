@@ -3037,9 +3037,14 @@ class _Resolver:
             head = lw[1:] if lw.startswith("//") else lw
             if head[:2] in ("/c", "/k", "/r"):
                 rest = ([v[j][len(lw) - len(head) + 2:]] if len(head) > 2 else []) + list(v[j + 1:])
+                expanded = None
                 if self.d != "cmd":
                     dyn = ([self.y[j]] if len(head) > 2 else []) + list(self.y[j + 1:])
-                    rest = self._outer_expanded(rest, dyn)
+                    expanded = self._outer_expanded(rest, dyn)
+                    # The expanded line is a SECOND reading, never a replacement (release review of f3ae63a): read
+                    # literally, `$(pwd)/Data` from inside the install lands in it and is refused; read as `%x%pwd)/
+                    # Data` it is unresolved, which inside the install is allowed. Every refusal of either reading holds.
+                    expanded = None if expanded == rest else _join_words(expanded, "cmd")
                 line = _join_words(rest, "cmd")
                 if len(rest) > 1 and line.lstrip().startswith('"'):
                     # Coordinator ruling on the lane-A probe: `cmd /s /c "rd /s /q "C:\x y\Data""`. The caller split the
@@ -3049,7 +3054,7 @@ class _Resolver:
                     # word and a protected root in it refuse (S-DEL-FALLBACK), beside the modelled readings below.
                     e = self.opaque(k)
                     self.ctx.out[-1] = self.made[-1] = e._replace(argv=(_cmd_c_lines(line, True)[0],), quoted=(False,))
-                for text in _cmd_c_lines(line, s_flag):
+                for text in _cmd_c_lines(line, s_flag) + (_cmd_c_lines(expanded, s_flag) if expanded else []):
                     self.reparse(text, "cmd")
                 self._carry("cmd", k + 1)
                 return self.made

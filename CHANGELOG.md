@@ -7,8 +7,8 @@
   without opening the database) and `off` puts it back once the game has exited. If the database changed after the
   test game was last seen running, nothing is restored: `off --skyrimnet-db restore` or `keep` decides, and the next
   `on` waits for that decision. Nothing happens when SkyrimNet is not installed. VR headless only.
-- **A SteamVR update during a headless session is kept.** When SteamVR updates its null driver while the emulator
-  driver is in, `off` keeps the newer stock files instead of putting the older ones back.
+- **A SteamVR update during a headless session is kept.** When SteamVR's build changes while the emulator driver
+  is in and it rewrites its null driver, `off` keeps those files instead of putting the older ones back.
 - **The guard refuses a protected path built in pieces.** `$t='C:\Games\Sky'; $t+='rim VR'; Remove-Item $t -Recurse`
   (also bash `t+=...`, `t="$t/..."` and PowerShell `$t = $t + '...'`) deleted or moved the install unrefused: the
   path never appeared whole in the text. Every value the variable may hold is now checked.
@@ -25,6 +25,7 @@
 - `docs/RETENTION.md` rule 2 names the two outcomes a stopped Recycle Bin move reports (left in place, or unknown).
 - The snapshot restore tests take a complete baseline; a loaded machine could cut a test's first snapshot short
   (#32).
+- Shared preservation core pinned to 0429172 (unchanged from v4.3.1).
 
 ## v4.3.1 — 2026-11-30
 

@@ -277,15 +277,74 @@ def test_a_steamvr_update_during_the_session_is_kept_not_downgraded(tree, capsys
     mod.main(["on"])
     fetch_package(tree)
     stock_manifest = tree["manifest"].read_bytes()
+    _steamvr_build(tree, "27046144")
     assert mod.main(["emu", "on"]) == 0
     tree["null"].write_bytes(b"stock null driver, newer build")       # what the update wrote
     tree["sig"].write_bytes(b"signature of the newer build")
+    _steamvr_build(tree, "27046145")
     assert mod.main(["off"]) == 0
     assert tree["null"].read_bytes() == b"stock null driver, newer build"
     assert tree["sig"].read_bytes() == b"signature of the newer build"
     assert tree["manifest"].read_bytes() == stock_manifest, "a file the update did not touch goes back to stock"
     assert "updated by SteamVR during the session" in capsys.readouterr().out
     assert tree["dll"].read_bytes() == OC_BYTES, "the rest of the install is restored as before"
+
+
+def _steamvr_build(tree, build):
+    (tree["vr"].parents[1] / "appmanifest_250820.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"250820"\n\t"buildid"\t\t"' + build + '"\n}\n', encoding="utf-8")
+
+
+@pytest.mark.parametrize("build_after", ["27046144", None])
+def test_a_changed_null_driver_without_a_steamvr_update_goes_back_to_stock(tree, build_after):
+    """Release review: a changed file alone is no evidence of an update (the Devkit frontend, another tool). Without a
+    changed build id -- or with one that cannot be read -- the pre-session stock files go back, as before 4.3.2."""
+    mod = tree["mod"]
+    before = snapshot(tree)
+    mod.main(["on"])
+    fetch_package(tree)
+    _steamvr_build(tree, "27046144")
+    assert mod.main(["emu", "on"]) == 0
+    tree["null"].write_bytes(b"some other driver build")
+    tree["sig"].write_bytes(b"some signature")
+    if build_after is None:
+        (tree["vr"].parents[1] / "appmanifest_250820.acf").unlink()
+    else:
+        _steamvr_build(tree, build_after)
+    assert mod.main(["off"]) == 0
+    assert tree["null"].read_bytes() == b"stock null driver"
+    assert snapshot(tree) == before
+
+
+def test_an_unverified_swap_goes_back_to_stock_even_after_an_update(tree):
+    """A swap that never verified left OUR bytes, not SteamVR's: they go back to stock whatever the build says."""
+    mod = tree["mod"]
+    mod.main(["on"])
+    fetch_package(tree)
+    _steamvr_build(tree, "1")
+    assert mod.main(["emu", "on"]) == 0
+    st = mod.load_state()
+    for e in st["emu"]:
+        if e["path"] == str(tree["null"]):
+            e["applied_sha256"] = None                       # as a swap that failed before it verified leaves it
+    mod.save_state(st)
+    tree["null"].write_bytes(b"half-written swap")
+    _steamvr_build(tree, "2")
+    assert mod.main(["off"]) == 0
+    assert tree["null"].read_bytes() == b"stock null driver"
+
+
+def test_a_file_changed_outside_steamvrs_driver_is_still_restored_after_an_update(tree):
+    """Only the emulator-swapped null-driver files: the game's openvr_api.dll goes back even when SteamVR updated."""
+    mod = tree["mod"]
+    mod.main(["on"])
+    fetch_package(tree)
+    _steamvr_build(tree, "1")
+    assert mod.main(["emu", "on"]) == 0
+    tree["dll"].write_bytes(b"something else wrote this")
+    _steamvr_build(tree, "2")
+    assert mod.main(["off"]) == 0
+    assert tree["dll"].read_bytes() == OC_BYTES
 
 
 def test_a_file_changed_outside_steamvrs_driver_is_still_restored(tree):

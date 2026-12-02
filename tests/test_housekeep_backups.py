@@ -312,6 +312,20 @@ def test_a_generation_sharing_files_by_hard_link_says_retiring_it_frees_only_its
     assert actions['old']['frees_bytes'] == len(b'rollback source\n')
 
 
+def test_an_unreachable_vault_is_not_read_as_no_twin(tmp_path, monkeypatch):
+    """Release review: Path.exists() read a vanished share as "absent", so a twin could be archived under a retired
+    record. A network error now raises (the plan keeps the generation local and says why); a plain absence does not."""
+    files = [dict(path='a.txt', bytes=1, sha256='0' * 64)]
+    source = tmp_path/'backups'/'gen'
+    assert b.retired_twin(tmp_path, source, files) == ''
+
+    def share_gone(path, *a, **k):
+        raise FileNotFoundError(2, "The network path was not found", str(path), 53)
+    monkeypatch.setattr(b.os, "lstat", share_gone)
+    with pytest.raises(OSError):
+        b.retired_twin(tmp_path, source, files)
+
+
 def test_a_pending_retirement_also_keeps_its_twin_local(tmp_path):
     """A prune interrupted between the recycle and the tombstone leaves only the .pending marker."""
     files = [dict(path='a.txt', bytes=1, sha256='0' * 64)]

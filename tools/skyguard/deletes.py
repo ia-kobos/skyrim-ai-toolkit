@@ -895,7 +895,8 @@ def _expand_unhidden(word: str, command: str) -> Optional[str]:
     from . import assign
     hidden = assign.bash_hidden_writes(command)
     for _ in range(3):
-        if any((m.group(1) or m.group(2)).lower() in hidden for m in _VAR_REF.finditer(word)):
+        if any((m.group(1) or m.group(2)).lower() in hidden or assign.ANY_NAME in hidden
+               for m in _VAR_REF.finditer(word)):
             return None
         new = _VAR_REF.sub(lambda m: _assigned_value(m.group(1) or m.group(2), command) or m.group(0), word)
         if new == word:

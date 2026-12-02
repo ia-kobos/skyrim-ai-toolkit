@@ -550,7 +550,13 @@ def test_echoing_the_recycle_bin_call_is_not_a_delete():
     assert got[0][0] != "deny", got
 
 
-@pytest.mark.parametrize("word,want", [("$B/x", "C:/G/.claude/backups/x"), ("$T/x", "$T/x"), ("$D/x", "$D/x")])
+def test_two_different_assignments_have_no_value():
+    """The move SOURCE expansion (_expand_certain) reads _assigned_value; an ambiguous name must have none."""
+    assert deletes._assigned_value("D", 'D=a; D=b') is None
+    assert deletes._assigned_value("D", 'D=a; echo x') == "a"
+
+
+@pytest.mark.parametrize("word,want", [("$B/x", "C:/G/.claude/backups/x"), ("$T/x", "$T/x"), ("$D/x", None)])
 def test_expand_unhidden(word, want):
     cmd = 'P="C:/G"; B="$P/.claude/backups"; D=a; D=b'
     assert deletes._expand_unhidden(word, cmd) == want
@@ -564,7 +570,7 @@ _HIDDEN_REWRITES = {
     "printf-v": 'printf -v D "%s" "$OUT"',
     "plus-assign": 'D+=/../../../Temp',
     "for": 'for D in /tmp/a; do :; done',
-    "declare-option": 'declare -n D=OUT',
+    "declare-option": 'declare -n D',
     "default-assign": ': "${D:=/tmp/x}"',
     "array": 'D[0]=/tmp/x',
     "mapfile": 'mapfile -t D < /tmp/list',
@@ -663,6 +669,40 @@ def test_a_variable_the_outer_shell_expands_for_cmd_c_is_judged(case):
 ])
 def test_a_cmd_c_variable_outside_every_root_stays_allowed(shell, cmd):
     assert decide(cmd, cwd="C:/work", shell=shell)[0][0] == "allow"
+
+
+# ---- 4.3.2 release review (guard): each was allowed on the reviewed head.
+_REVIEW = {
+    # A second reading, never a replacement: v4.3.1 refused these, the first item-11 version allowed them.
+    "cmd-c-pwd-bash": ("bash", 'cmd //c rd /s /q "$(pwd)/Data"', INSTALL),
+    "cmd-c-pwd-ps": ("powershell", 'cmd /c rd /s /q "$(Get-Location)\\Data"', INSTALL),
+    "cmd-c-mixed": ("bash", 't=Data; u=$(date); cmd //c "rd /s /q $t & echo $u"', INSTALL),
+    # Destination guesses through a name written more than once, or by a writer that names no variable.
+    "dest-then-rewrite": ("bash", 'D="' + _BK + '"; if [ -d /tmp ]; then D=/tmp; fi; mv "' + INSTALL
+                          + '/Data/a.esp" "$D/"', "C:/work"),
+    "dest-second-assignment": ("bash", 'D="' + _BK + '"; X=1 D=/tmp; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+                               "C:/work"),
+    "dest-reply": ("bash", 'REPLY="' + _BK + '"; read -r; mv "' + INSTALL + '/Data/a.esp" "$REPLY/"', "C:/work"),
+    "dest-indirect": ("bash", 'D="' + _BK + '"; n=D; printf -v "$n" %s /tmp; mv "' + INSTALL + '/Data/a.esp" "$D/"',
+                      "C:/work"),
+    "dest-coproc": ("bash", 'D="' + _BK + '"; coproc D { cat; }; mv "' + INSTALL + '/Data/a.esp" "$D/"', "C:/work"),
+    # More appends than values kept: the value with every append applied always stays.
+    "five-appends": ("powershell", "$t='C:\\'; $t+='t7'; $t+='\\'; $t+='Sky'; $t+='rim VR'; Remove-Item $t -Recurse",
+                     "C:/work"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REVIEW))
+def test_release_review_cases_are_refused(case):
+    shell, cmd, cwd = _REVIEW[case]
+    got = decide(cmd, cwd=cwd, shell=shell)
+    assert got[0][0] == "deny", got
+
+
+def test_a_huge_command_skips_the_built_path_readings():
+    from skyguard import assign
+    assert list(assign.append_readings("t='C:/x'; t+='/y'; " + "#" * assign.MAX_TEXT)) == []
+    assert list(assign.append_readings("t='C:/x'; t+='/y'"))
 
 
 def test_an_array_append_still_refuses_as_before():

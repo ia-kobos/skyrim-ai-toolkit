@@ -452,6 +452,12 @@ DAY = 86400
 KEEP_PIN, CLOSED_MARK = ".housekeep-keep", ".housekeep-closed"
 
 
+class _SpanWord(str):
+    """A path-like word split out of a backticked span: a quoted path with spaces splits into fragments
+    (`"C:/GOG Games/The Elder..."` gives `games/the`), so a word holds a task only by whole path components, never as
+    a substring of the task's path (release review: such a fragment held every task under the install)."""
+
+
 def live_state_tokens(cfg) -> set:
     """Backticked names in the `## Live state` block of the instruction files: work a session is still holding."""
     toks = set()
@@ -469,7 +475,7 @@ def live_state_tokens(cfg) -> set:
                 for word in span.split():
                     word = word.strip("\"'(),;").replace("\\", "/").rstrip("/").lower()
                     if "/" in word:
-                        toks.add(word)
+                        toks.add(_SpanWord(word))
     # The block's own instructions may name a whole output root as an example; that holds no one task. A session's
     # line need not be a bullet (release review 2026-11-02: the install's block only asks for "one line per session").
     whole = {str(r).replace("\\", "/").rstrip("/").lower() for r in cfg.get("agent_output", ())}
@@ -502,7 +508,8 @@ def is_done(task: Path, idle_days: float, tokens: set, cwds: list, guard) -> str
     parent = task.parent.name.lower()
     # A path token also holds the task it starts with or names as <parent>/<task>/ (an absolute path under the task
     # names it that way too).
-    if any(t == name or path.endswith("/" + t) or t.endswith("/" + name) or (len(t) > 8 and t in path)
+    if any(t == name or path.endswith("/" + t) or t.endswith("/" + name)
+           or (len(t) > 8 and t in path and not isinstance(t, _SpanWord))
            or ("/" in t and (t.startswith(name + "/") or "/{}/{}/".format(parent, name) in "/" + t + "/"))
            for t in tokens):
         return "named in the Live state block"

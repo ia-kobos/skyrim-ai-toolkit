@@ -349,6 +349,15 @@ class DoneTest(Base):
                           + self.cfg["agent_output"][0].replace("\\", "/") + "`")
         self.assertNotIn("Live state", self.done(other, tokens=toks))
 
+    def test_a_quoted_path_with_spaces_holds_no_unrelated_task(self):
+        """Release review: `"C:/GOG Games/The Elder.../x.py"` splits at its spaces; a fragment such as `games/the` is
+        part of every task path under the install, and held every task."""
+        other = self.task("other-run")
+        above = str(Path(self.cfg["agent_output"][0]).parent).replace("\\", "/")
+        toks = self._live('- **Trial:** undo `python -B "' + above + ' copy/elsewhere/undo.py" revert`')
+        self.assertTrue(any(above.lower() == t for t in toks), toks)       # the fragment is there ...
+        self.assertNotIn("Live state", self.done(other, tokens=toks))     # ... and holds nothing by substring
+
     def test_rb_cwd_blocks(self):
         t = self.task()
         self.assertIn("rb job", self.done(t, cwds=[h._key(t / "build")]))

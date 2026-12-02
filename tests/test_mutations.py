@@ -6860,7 +6860,7 @@ MUTATIONS += [pytest.param(_SP, find, rep, test, id="p5a-" + i) for i, find, rep
     # coordinator ruling: cmd's /c quote rule, and nested quotes split by the caller fail closed
     ("cmdq-split-nested-quotes-opaque", "                if len(rest) > 1 and line.lstrip().startswith('\"'):",
      "                if False:", _p5a("cmdq-s-nested-quotes")),
-    ("cmdq-readings-reparsed", "                for text in _cmd_c_lines(line, s_flag):", "                for text in [line]:",
+    ("cmdq-readings-reparsed", "                for text in _cmd_c_lines(line, s_flag) + (", "                for text in [line] + (",
      _p5a("cmdq-s-quoted-line")),
     ("cmdq-s-switch-detected", '            if head == "/s":', "            if False:",
      _P5S + "test_cmd_c_s_switch_always_strips"),
@@ -6987,7 +6987,7 @@ _P5F_CLAUSES = [
     ("p5f-landing-no-literal-folder", _DL, '        if pre.strip("/' + BS * 2 + '"):', "        if False:",
      _MDEL + "test_a_move_into_a_literal_data_folder_with_a_loop_variable_stays"),
     ("p5f-expand-assigned-ambiguous", _DL, '    return vals.pop() if len(vals) == 1 and "" not in vals else None',
-     "    return vals.pop() if vals else None", _MDEL + "test_expand_assigned[$D/x-$D/x]"),
+     "    return vals.pop() if vals else None", _MDEL + "test_two_different_assignments_have_no_value"),
     ("p5f-move-source-not-expanded", _DL,
      "                x = _expand_certain(src, command, e.dialect) if a is None and src is not UNRESOLVED else None",
      "                x = None", _MDEL + "test_a_move_out_through_an_assigned_variable_still_leaves"),
@@ -9460,12 +9460,12 @@ _R432 = [
     ('tools/housekeep_backups.py', '        if twin:\n            raise Refused(twin)\n',
      '        if False:\n            raise Refused(twin)\n',
      _HB + 'test_apply_refuses_a_retired_backups_twin_even_from_an_older_plan', 'r432-apply-refuses-retired-twin'),
-    ('tools/housekeep_backups.py', " or (retired / (rid + '.pending')).exists():",
+    ('tools/housekeep_backups.py', " or _marker(retired / (rid + '.pending')):",
      ':',
      _HB + 'test_a_pending_retirement_also_keeps_its_twin_local', 'r432-pending-retirement-counts'),
-    ('tools/housekeep_backups.py', '    if rid in obsolete or (retired', '    if (retired',
+    ('tools/housekeep_backups.py', '    if rid in obsolete or _marker(', '    if _marker(',
      _HB + 'test_a_twin_of_a_backup_declared_obsolete_but_not_yet_pruned_is_kept_local', 'r432-declared-obsolete-counts'),
-    ('tools/housekeep_backups.py', " or (retired / (rid + '.json')).exists()", '',
+    ('tools/housekeep_backups.py', " or _marker(retired / (rid + '.json'))", '',
      _HB + 'test_a_retired_backups_twin_stays_local_after_the_obsolete_declaration_is_removed',
      'r432-tombstone-counts'),
     ('tests/test_snapshot_restore_cli.py',
@@ -9487,8 +9487,8 @@ _R432 = [
      '            pass\n',
      _HB + 'test_a_generation_sharing_files_by_hard_link_says_retiring_it_frees_only_its_own_bytes',
      'r432-linked-bytes-not-freed'),
-    ('tools/housekeep.py', '                    if "/" in word:\n                        toks.add(word)\n',
-     '                    if False:\n                        toks.add(word)\n',
+    ('tools/housekeep.py', '                    if "/" in word:\n                        toks.add(_SpanWord(word))\n',
+     '                    if False:\n                        toks.add(_SpanWord(word))\n',
      _DT + 'test_a_task_named_inside_a_command_in_the_live_state_block_is_held', 'r432-live-words-collected'),
     ('tools/housekeep.py', 't.startswith(name + "/") or ', '',
      _DT + 'test_a_relative_path_starting_with_the_task_holds_it', 'r432-live-word-starts-with-task'),
@@ -9507,7 +9507,7 @@ _R432_DB = [
      _DBT + 'test_a_session_puts_every_database_back_byte_for_byte', 'db-restored-at-off'),
     (_VH, '    if running:\n        raise Refused("{} is running; SkyrimNet', '    if False:\n        raise Refused("{} is running; SkyrimNet',
      _DBT + 'test_nothing_starts_while_the_game_runs', 'db-never-beside-the-game'),
-    (_VH, '    return checked > 0\n', '    return False\n',
+    (_VH, '    return checked > 0 and swapped\n', '    return False\n',
      _DBT + 'test_a_late_change_is_restored_while_the_headless_setup_stayed_in_place', 'db-intact-setup-vouches'),
     (_VH, '        if (sha(live) if live.is_file() else None) != e["applied_sha256"]:\n            return False\n',
      '        if False:\n            return False\n',
@@ -9543,8 +9543,9 @@ _AS, _HW = "tools/skyguard/assign.py", "tests/test_skyguard_deletes.py::"
 _HWT = _HW + "test_a_move_whose_destination_variable_is_rewritten_by_a_hidden_writer_leaves[{}]"
 _R432_HIDDEN = [
     ("tools/skyguard/deletes.py",
-     "        if any((m.group(1) or m.group(2)).lower() in hidden for m in _VAR_REF.finditer(word)):\n            return None\n",
-     "        pass\n", _HWT.format("read"), "landing-drops-hidden-guess"),
+     "               for m in _VAR_REF.finditer(word)):\n            return None\n",
+     "               for m in _VAR_REF.finditer(word)):\n            pass\n", _HWT.format("read"),
+     "landing-drops-hidden-guess"),
     (_AS, '_HIDDEN_KW = frozenset(("read", ', '_HIDDEN_KW = frozenset((', _HWT.format("read"), "kw-read"),
     (_AS, '"mapfile", "getopts", "declare", "typeset"', '"getopts", "declare", "typeset"', _HWT.format("mapfile"),
      "kw-mapfile"),
@@ -9592,7 +9593,7 @@ _R432_BUILT = [
      _BT.format("B-conditional-reset"), "set-keeps-earlier-values"),
     (_AS, "                values = values + [v + lit for v in values]\n",
      "                values = [v + lit for v in values]\n", _BT.format("P-if-false"), "append-may-not-run"),
-    (_AS, "                out.append(ref.sub(lambda _m, v=v: \"'\" + v + \"'\", text))\n", "",
+    (_AS, "                yield ref.sub(lambda _m, v=v: \"'\" + v + \"'\", text)\n", "",
      _BT.format("P-if-false"), "quoted-reading"),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-built-" + m[4]) for m in _R432_BUILT]
@@ -9608,20 +9609,79 @@ _R432_CMDC = [
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-cmdc-" + m[4]) for m in _R432_CMDC]
 
+# ---- 4.3.2 release review (guard) fixes ----
+_RV = _HW + "test_release_review_cases_are_refused[{}]"
+_R432_REVIEW = [
+    (_SP, "_cmd_c_lines(line, s_flag) + (_cmd_c_lines(expanded, s_flag) if expanded else [])",
+     "(_cmd_c_lines(expanded, s_flag) if expanded else _cmd_c_lines(line, s_flag))", _RV.format("cmd-c-pwd-bash"),
+     "literal-reading-kept"),
+    (_SP, "_cmd_c_lines(line, s_flag) + (_cmd_c_lines(expanded, s_flag) if expanded else [])",
+     "_cmd_c_lines(line, s_flag)", _CC.format("ps-certain"), "expanded-reading-added"),
+    (_AS, "        out.add(name) if name in plain else plain.add(name)\n", "        plain.add(name)\n",
+     _RV.format("dest-then-rewrite"), "second-plain-write"),
+    (_AS, "            out.add(tokens[1].lower())                                   # `coproc D",
+     "            pass                                   # `coproc D", _RV.format("dest-coproc"), "coproc-name"),
+    (_AS, "                out.add(ANY_NAME)                                        # `printf -v",
+     "                pass                                        # `printf -v", _RV.format("dest-indirect"),
+     "indirect-writer"),
+    (_AS, "    return frozenset(out | SPECIAL)", "    return frozenset(out)", _RV.format("dest-reply"), "special-names"),
+    (_AS, "            values = list(dict.fromkeys([full] + values))[:MAX_VALUES]\n",
+     "            values = list(dict.fromkeys(values))[:MAX_VALUES]\n", _RV.format("five-appends"), "full-value-kept"),
+    ("tools/skyguard/deletes.py", " or assign.ANY_NAME in hidden\n", "\n", _RV.format("dest-indirect"),
+     "landing-any-name"),
+    (_AS, "    if len(text) > MAX_TEXT:\n        return", "    if False:\n        return",
+     _HW + "test_a_huge_command_skips_the_built_path_readings", "text-cap"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-review-" + m[4]) for m in _R432_REVIEW]
+
 # ---- 4.3.2 item 10: `off` keeps a SteamVR update of its own null driver instead of downgrading it ----
 _VHT = "tests/test_vr_headless.py::"
 _R432_EMU = [
-    ("tools/vr-headless.py", ' and _steamvr_file(e) and (\n', ' and False and (\n',
+    ("tools/vr-headless.py", ' and e["path"] in steamvr_update and (\n', ' and False and (\n',
      _VHT + "test_a_steamvr_update_during_the_session_is_kept_not_downgraded", "update-kept"),
     ("tools/vr-headless.py", '                    e.get("applied_sha256") is not None or e.get("set_aside")):\n',
-     '                    True):\n', _VHT + "test_failed_emulator_swap_and_restore_retain_recovery_for_retry",
+     '                    True):\n', _VHT + "test_an_unverified_swap_goes_back_to_stock_even_after_an_update",
      "only-after-our-change-verified"),
     ("tools/vr-headless.py", '                    e.get("applied_sha256") is not None or e.get("set_aside")):\n',
      '                    e.get("applied_sha256") is not None):\n',
      _VHT + "test_a_steamvr_update_during_the_session_is_kept_not_downgraded", "new-signature-kept"),
-    ("tools/vr-headless.py", '    return "/drivers/null/" in Path(e["path"]).as_posix().lower()\n', '    return True\n',
-     _VHT + "test_a_file_changed_outside_steamvrs_driver_is_still_restored", "only-steamvrs-files"),
+    ("tools/vr-headless.py", ' and e["path"] in steamvr_update and (\n', ' and (\n',
+     _VHT + "test_a_changed_null_driver_without_a_steamvr_update_goes_back_to_stock[27046144]", "needs-an-update"),
+    ("tools/vr-headless.py", "    if not before or not now or before == now:\n", "    if before == now:\n",
+     _VHT + "test_a_changed_null_driver_without_a_steamvr_update_goes_back_to_stock[None]", "unreadable-build-is-no-update"),
+    ("tools/vr-headless.py", '    return frozenset(e["path"] for e in emu_entries(st) if not e.get("controls"))\n',
+     '    return frozenset(e["path"] for e in emu_entries(st) + st.get("files", []))\n',
+     _VHT + "test_a_file_changed_outside_steamvrs_driver_is_still_restored_after_an_update", "only-emulator-files"),
 ]
+_DBG = "tools/skyrimnet_db_guard.py"
+_R432_DBREVIEW = [
+    (_DBG, "    shutil.move(str(src), str(dst))\n", "    os.replace(src, dst)\n",
+     _DBT + "test_what_the_run_left_is_moved_aside_across_drives", "cross-drive-move"),
+    (_DBG, "                if not n.endswith(PART) and (folder / n).is_file()\n", "                if (folder / n).is_file()\n",
+     _DBT + "test_a_staged_copy_left_by_an_interrupted_restore_is_never_a_late_change", "part-is-never-late"),
+    (_DBG, "    for name in extra:  # a staged copy an interrupted restore left is this tool's, not SkyrimNet's",
+     "    for name in []:  # a staged copy an interrupted restore left is this tool's, not SkyrimNet's",
+     _DBT + "test_keep_moves_a_leftover_staged_copy_out_of_skyrimnets_folder", "keep-moves-part"),
+    (_DBG, "        except PermissionError:\n            if i == tries - 1:\n",
+     "        except PermissionError:\n            if True:\n",
+     _DBT + "test_a_briefly_held_database_file_is_replaced_on_a_retry", "replace-retried"),
+    ("tools/vr-headless.py", "    return checked > 0 and swapped\n", "    return checked > 0\n",
+     _DBT + "test_without_the_openvr_swap_a_late_change_is_held", "intact-needs-the-swap"),
+    ("tools/vr-headless.py", '    if cached and cached.get("held") and choice and db_pending():\n',
+     "    if False:\n", _DBT + "test_a_decision_given_while_the_session_is_still_open_is_applied", "open-session-decision"),
+    ("tools/vr-headless.py", '    if st and (db_pending() or "skyrimnet_db_result" in st):\n', "    if False:\n",
+     _DBT + "test_run_refuses_to_adopt_a_session_whose_database_decision_is_pending", "run-adoption-refuses"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-dbreview-" + m[4]) for m in _R432_DBREVIEW]
+
+# ---- 4.3.2 release review (housekeep) fixes ----
+_R432_HKREVIEW = [
+    ("tools/housekeep.py", " and not isinstance(t, _SpanWord))", ")",
+     _DT + "test_a_quoted_path_with_spaces_holds_no_unrelated_task", "span-word-not-substring"),
+    ("tools/housekeep_backups.py", "        if getattr(e, 'winerror', None) in _NETWORK_GONE:\n            raise",
+     "        if False:\n            raise", _HB + "test_an_unreachable_vault_is_not_read_as_no_twin", "network-gone-raises"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-hkreview-" + m[4]) for m in _R432_HKREVIEW]
 MUTATIONS += [pytest.param(*m[:4], id="r432-emu-" + m[4]) for m in _R432_EMU]
 # Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
 _GMS = [
