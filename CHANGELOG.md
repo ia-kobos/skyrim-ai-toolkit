@@ -1,6 +1,6 @@
 # Changelog
 
-## v4.3.2 — unreleased
+## v4.3.2 — 2026-12-02
 
 - **Headless runs keep SkyrimNet's memories as they were.** A test game loads a copy of a real save, so SkyrimNet
   could add to or delete that save's memories. `vr-headless on` now backs SkyrimNet's database folder up (verified,
