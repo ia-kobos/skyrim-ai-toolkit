@@ -9535,6 +9535,38 @@ _R432_DB = [
      _DBT + 'test_a_game_that_starts_during_the_backup_starts_nothing', 'db-second-idle-in-take'),
 ]
 MUTATIONS += [pytest.param(*m[:4], id="r432-" + m[4]) for m in _R432_DB]
+
+# ---- 4.3.2 item 5: a bash move destination is not guessed through a name a hidden writer may rewrite ----
+_AS, _HW = "tools/skyguard/assign.py", "tests/test_skyguard_deletes.py::"
+_HWT = _HW + "test_a_move_whose_destination_variable_is_rewritten_by_a_hidden_writer_leaves[{}]"
+_R432_HIDDEN = [
+    ("tools/skyguard/deletes.py",
+     "        if any((m.group(1) or m.group(2)).lower() in hidden for m in _VAR_REF.finditer(word)):\n            return None\n",
+     "        pass\n", _HWT.format("read"), "landing-drops-hidden-guess"),
+    (_AS, '_HIDDEN_KW = frozenset(("read", ', '_HIDDEN_KW = frozenset((', _HWT.format("read"), "kw-read"),
+    (_AS, '"mapfile", "getopts", "declare", "typeset"', '"getopts", "declare", "typeset"', _HWT.format("mapfile"),
+     "kw-mapfile"),
+    (_AS, '"declare", "typeset", "local"', '"typeset", "local"', _HWT.format("declare-option"), "kw-declare"),
+    (_AS, '"let", "for", ', '"let", ', _HWT.format("for"), "kw-for"),
+    (_AS, '(word == "printf" and any(_PRINTF_V.match(r) for r in rest))', 'False',
+     _HWT.format("printf-v"), "printf-v"),
+    (_AS, '(word == "wait" and any(_WAIT_P.match(r) for r in rest))', 'False', _HWT.format("wait-p"), "wait-p"),
+    (_AS, 'r"):?="                  # ${N:=v}', 'r"):?=XX"                  # ${N:=v}',
+     _HWT.format("default-assign"), "default-assign"),
+    (_AS, '\\]\\+?="  # N[i]=', '\\]\\+?=XX"  # N[i]=', _HWT.format("array"), "array-index"),
+    (_AS, 'r")\\+="                     # N+=x', 'r")\\+=XX"                     # N+=x',
+     _HWT.format("plus-assign"), "plus-assign"),
+    (_AS, 'r")=\\("                     # N=(..)', 'r")=\\(XX"                     # N=(..)',
+     _HWT.format("array-literal"), "array-literal"),
+    (_AS, 'r")\\}[<>]")                         # exec', 'r")\\}[<>]XX")                         # exec',
+     _HWT.format("fd"), "fd"),
+    (_AS, '        if i >= 0:\n            out.update(', '        if False:\n            out.update(',
+     _HWT.format("arithmetic"), "arithmetic"),
+    (_AS, ' and not any(r.startswith("-") for r in rest):\n            continue\n',
+     ' and not any(r.startswith("-") for r in rest):\n            pass\n',
+     _HW + "test_a_plainly_assigned_destination_is_still_guessed[export ]", "plain-kw-kept"),
+]
+MUTATIONS += [pytest.param(*m[:4], id="r432-hidden-" + m[4]) for m in _R432_HIDDEN]
 # Move splat fix (2026-11-29): a splatted move or rename of a protected root folder is S-MOVE-ROOT (one twin per clause).
 _GMS = [
     ('tools/skyguard/shellparse.py', '        out += spelled\n', '        pass\n',
@@ -9613,7 +9645,7 @@ _GMS += [
      'tests/test_guard_move_splat.py::test_scalar_writers_that_never_spell_the_variable_lift_no_refusal', 'gms-scalar-expansion-poison'),
     ('tools/skyguard/deletes.py', '        if counts is not None and any(counts.get(n.lower(), 0) != 1 for n in names):\n', '        if False:\n',
      'tests/test_guard_move_splat.py::test_a_rewritten_inner_variable_is_never_read_as_its_first_literal', 'gms-scalar-expansion-every-level'),
-    ('tools/skyguard/deletes.py', '        x = _expand_certain(word, command, e.dialect)\n        x = word if x is None else x\n', '        x = _expand_assigned(word, command)\n',
+    ('tools/skyguard/deletes.py', '        x = _expand_certain(word, command, e.dialect)\n    else:\n', '        x = _expand_unhidden(word, command)\n    else:\n',
      'tests/test_guard_move_splat.py::test_a_rewritten_inner_variable_is_never_read_as_its_first_literal', 'gms-landing-expansion-certain'),
     ('tools/skyguard/assign.py', '    return text.startswith("|", j) or text.startswith("<#", j)\n', '    return text.startswith("<#", j)\n',
      'tests/test_guard_move_splat.py::test_ps_splat_refuses_a_continued_table', 'gms-splat-next-line-pipe'),

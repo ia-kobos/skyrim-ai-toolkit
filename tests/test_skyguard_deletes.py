@@ -551,9 +551,50 @@ def test_echoing_the_recycle_bin_call_is_not_a_delete():
 
 
 @pytest.mark.parametrize("word,want", [("$B/x", "C:/G/.claude/backups/x"), ("$T/x", "$T/x"), ("$D/x", "$D/x")])
-def test_expand_assigned(word, want):
+def test_expand_unhidden(word, want):
     cmd = 'P="C:/G"; B="$P/.claude/backups"; D=a; D=b'
-    assert deletes._expand_assigned(word, cmd) == want
+    assert deletes._expand_unhidden(word, cmd) == want
+
+
+# ---- 4.3.2 item 5: a bash move destination guessed through an assignment that another form rewrites. Each form below
+# can change D after `D=<backups>`, so the move may leave the install: it must not read as a move within it.
+_BK = INSTALL + '/.claude/backups/x'
+_HIDDEN_REWRITES = {
+    "read": 'read -r D < /tmp/where',
+    "printf-v": 'printf -v D "%s" "$OUT"',
+    "plus-assign": 'D+=/../../../Temp',
+    "for": 'for D in /tmp/a; do :; done',
+    "declare-option": 'declare -n D=OUT',
+    "default-assign": ': "${D:=/tmp/x}"',
+    "array": 'D[0]=/tmp/x',
+    "mapfile": 'mapfile -t D < /tmp/list',
+    "arithmetic": '(( D = 1 ))',
+    "array-literal": 'D=(/tmp/x)',
+    "fd": 'exec {D}>/tmp/f',
+    "wait-p": 'sleep 1 & wait -n -p D',
+}
+
+
+@pytest.mark.parametrize("form", sorted(_HIDDEN_REWRITES))
+def test_a_move_whose_destination_variable_is_rewritten_by_a_hidden_writer_leaves(form):
+    cmd = 'D="' + _BK + '"; ' + _HIDDEN_REWRITES[form] + '; mv "' + INSTALL + '/Data/a.esp" "$D/"'
+    (decision, reason), fired = decide(cmd, cwd="C:/work")
+    assert decision == "deny" and fired & {"S-DEL-INSTALL", "S-WRITE-PLUGIN", "S-DEL-UNRESOLVED"}, (decision, fired,
+                                                                                                    reason)
+
+
+@pytest.mark.parametrize("assign_kw", ["", "export ", "local ", "declare ", "readonly "])
+def test_a_plainly_assigned_destination_is_still_guessed(assign_kw):
+    """The control: `N=v`, or `export|local|declare|readonly N=v` with no option, is the assignment the guess reads."""
+    cmd = assign_kw + 'D="' + _BK + '"; mv "' + INSTALL + '/Data/a.esp" "$D/"'
+    got = decide(cmd, cwd="C:/work")
+    assert got[0][0] != "deny", got
+
+
+def test_a_hidden_writer_of_another_name_leaves_the_guess_alone():
+    cmd = 'D="' + _BK + '"; read -r LINE < /tmp/x; mv "' + INSTALL + '/Data/a.esp" "$D/"'
+    got = decide(cmd, cwd="C:/work")
+    assert got[0][0] != "deny", got
 
 
 # Plan 8 T6 (T4 claims audit K6): `find` is ambiguous on Windows -- System32's find.exe searches text, Git's usr/bin

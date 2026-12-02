@@ -60,6 +60,9 @@ KNOWN LIMITS (fix round 1, recorded, not handled):
   - (Task 7b) a variable built from another variable (`SP=...; Y="$SP/x"; rm -rf "$Y"`) stays unresolved -- only
     a plain literal counts; so does any name the text writes twice, even harmlessly (`echo "D=$D"`). ~80 such
     S-DEL-UNRESOLVED denies remain in the history.
+  - (4.3.2) a bash move destination is guessed through the command's own `N=v` text unless a hidden writer may
+    rewrite that name (assign.bash_hidden_writes); an `eval`, `source` or function that rewrites it is not seen
+    (turning the guess off for those newly refused 6 ordinary moves in 47,332 commands).
 
 NOT A DELETE: a command that only MENTIONS one (grep, rg, Select-String, echo, git log --grep, a data heredoc).
 """
@@ -857,8 +860,8 @@ def _assigned_value(name: str, command: str) -> Optional[str]:
 
 
 def _expand_certain(word: str, command: str, dialect: str) -> Optional[str]:
-    """_expand_assigned, for a move SOURCE: None unless every variable met at ANY level (`$d="$q/Data"`, then `$q`) is
-    written exactly once in the command and nothing poisons resolution (assign.py), so the one assignment
+    """The word with its same-command assignments expanded, for a move SOURCE: None unless every variable met at ANY
+    level (`$d="$q/Data"`, then `$q`) is written exactly once in the command and nothing poisons resolution (assign.py), so the one assignment
     _assigned_value finds is the value. Review of 54a1dae (H2, scalar half) and of 3f10839 (B1): `$q='C:/x'; set q
     '<install>'; $d="$q/Data"; Move-Item -LiteralPath $d ...` (also `sv`, `tee -Var q`) rewrites a variable without
     spelling `$q =`, and reading the source through the text guess lifted the unresolved-move refusal. The count is
@@ -879,11 +882,18 @@ def _expand_certain(word: str, command: str, dialect: str) -> Optional[str]:
     return word
 
 
-def _expand_assigned(word: str, command: str) -> str:
+def _expand_unhidden(word: str, command: str) -> Optional[str]:
     """The word with each variable the command itself assigns one value replaced by that text, three levels deep
-    (`B="$P/.claude/backups"`, `P="C:/Game"`). A pricing aid for where a MOVE lands or starts (final review B-I1:
-    every newly denied move into the install's own backups used such a variable), not a proof of the value."""
+    (`B="$P/.claude/backups"`, `P="C:/Game"`), for a bash move DESTINATION: a pricing aid (final review B-I1: every
+    newly denied move into the install's own backups used such a variable), not a proof of the value. None when a
+    variable met at any level may be written by a form the text guess cannot follow (assign.bash_hidden_writes: `read
+    D`, `printf -v D`, `declare -n D`, `D+=x`, `for D in`, ...). 4.3.2 item 5: `D=<install>/x; read D; mv
+    <install>/a "$D/"` had its destination guessed inside the install, so a move OUT of it read as a move within it."""
+    from . import assign
+    hidden = assign.bash_hidden_writes(command)
     for _ in range(3):
+        if any((m.group(1) or m.group(2)).lower() in hidden for m in _VAR_REF.finditer(word)):
+            return None
         new = _VAR_REF.sub(lambda m: _assigned_value(m.group(1) or m.group(2), command) or m.group(0), word)
         if new == word:
             break
@@ -897,12 +907,13 @@ def _landing(e, word: str, command: str, cwd: str, env) -> Optional[str]:
     3f10839 (B1): a variable that is not certainly its one assignment is not expanded (_expand_certain), or a
     destination rewritten by `set`/`sv`/`tee -Var` could pass for one inside the install. PowerShell only: priced on
     47,332 real Bash commands, the poison check alone newly refused 6 ordinary moves (a function or a dot-source in the
-    same command), and bash's writers that skip `N=` are those poison forms, not a `set`."""
+    same command), and bash's writers that skip `N=` are those poison forms, not a `set`. Bash instead drops the guess
+    only for the names those forms may write (_expand_unhidden, 4.3.2)."""
     if e.dialect == "powershell":
         x = _expand_certain(word, command, e.dialect)
-        x = word if x is None else x
     else:
-        x = _expand_assigned(word, command)
+        x = _expand_unhidden(word, command)
+    x = word if x is None else x
     a = targets.resolve_operand(e, x, cwd, env) if x != word else None
     if a is None:
         pre = re.split(r"[$%`]", x, maxsplit=1)[0]

@@ -312,6 +312,46 @@ def poisoned(text: str, dialect: str, evals=None) -> str:
     return ""
 
 
+# 4.3.2 (item 5): writers a bash destination GUESS cannot follow. Narrower than poisoned() on purpose: the move rule's
+# destination guess reads the command's own `N=value` text (deletes._landing), and turning it off for a whole command
+# (a function or a dot-source anywhere) newly refused 6 ordinary moves in 47,332 real commands. Here only the NAMES
+# these forms may write lose the guess.
+_HIDDEN_KW = frozenset(("read", "readarray", "mapfile", "getopts", "declare", "typeset", "local", "readonly", "export",
+                        "unset", "let", "for", "select", "coproc"))
+_PLAIN_KW = frozenset(("export", "local", "declare", "readonly"))      # `export N=v` is the plain assignment it spells
+_PLAIN_WORD = re.compile(_IDENT + r"=")
+_HIDDEN_FORMS = re.compile(r"\$\{(" + _IDENT + r"):?="                  # ${N:=v} / ${N=v}
+                           r"|(?<![\w$])(" + _IDENT + r")\[[^\]\n]{0,200}\]\+?="  # N[i]=
+                           r"|(?<![\w$])(" + _IDENT + r")\+="                     # N+=x, N+=(..)
+                           r"|(?<![\w$])(" + _IDENT + r")=\("                     # N=(..)
+                           r"|\{(" + _IDENT + r")\}[<>]")                         # exec {N}>f
+
+
+def bash_hidden_writes(text: str) -> frozenset:
+    """Lower-cased names a bash command may write other than by a plain `N=value` (or `export|local|declare|readonly
+    N=value` with no option): read/mapfile/getopts/declare -n/for/select/let/unset/export N/..., printf -v, wait -p,
+    `${N:=}`, `N+=`, arrays, `exec {N}>`, and any name inside `(( ))`. An over-count only loses a guess."""
+    t = normalize(text)
+    out = set()
+    for m in _HIDDEN_FORMS.finditer(t):
+        out.add(next(g for g in m.groups() if g).lower())
+    for p in _PIECE.finditer(t):
+        piece = p.group()
+        i = piece.find("((")
+        if i >= 0:
+            out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(piece[i:]))
+    for s in _STMT.finditer(t):
+        word, rest = _command_word(s.group().split())
+        # `export D="a b"` reads as `export D=a b` here (quotes are gone), so a plain statement is one whose first word
+        # is `N=` and that has no option: a bare name in it (`export D=a B`) keeps its value.
+        if word in _PLAIN_KW and rest and _PLAIN_WORD.match(rest[0]) and not any(r.startswith("-") for r in rest):
+            continue
+        if (word in _HIDDEN_KW or (word == "printf" and any(_PRINTF_V.match(r) for r in rest))
+                or (word == "wait" and any(_WAIT_P.match(r) for r in rest))):
+            out.update(m.group(1).lower() for m in _BARE_IDENT.finditer(" ".join(rest)))
+    return frozenset(out)
+
+
 # ------------------------------------------------------------------------------------------------- values
 _DQ_ESC = '$`"\\'
 
