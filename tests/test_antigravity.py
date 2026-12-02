@@ -14,7 +14,7 @@ CUT_HEADING = b"## Confidence Levels (Mandatory)"
 # install's file is longer than this template: keep the named cut this far inside the limit.
 MARGIN = 1024
 MUST_ARRIVE = [b"## Safety Rules", b"### DENIED", b"### ASKS THE USER", b"### Saves:", b"### The file lock",
-               b"### General rules", b"### Iteration snapshots"]
+               b"### General rules", b"### Iteration snapshots", b"Use DevBench for live game work"]
 
 
 def _load_install():
