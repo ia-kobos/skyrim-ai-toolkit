@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import time
 from types import SimpleNamespace
 import zipfile
@@ -55,6 +56,7 @@ def test_temporary_ownership_is_not_a_disposition(tmp_path):
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
 spec = importlib.util.spec_from_file_location('cold_backups', ROOT/'tools/housekeep_backups.py')
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)

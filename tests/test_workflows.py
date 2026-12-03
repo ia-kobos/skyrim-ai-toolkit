@@ -224,7 +224,9 @@ def test_release_runs_only_on_a_tag_or_a_hand_named_tag():
     data, _ = _release_steps()
     assert set(data["on"]) == {"push", "workflow_dispatch"}
     assert data["on"]["push"] == {"tags": ["v*"]}
-    assert data["jobs"]["release"]["permissions"] == {"contents": "write"}
+    assert data["jobs"]["release"]["permissions"] == {
+        "contents": "write", "id-token": "write", "attestations": "write",
+    }
 
 
 def test_release_gates_are_in_order():
@@ -239,10 +241,13 @@ def test_release_gates_are_in_order():
     pip = find("pip install")
     freeze = find("test_codex_definitions.py")
     verify = find("tools/verify-release.sh --local")
+    signer_ref = find('"$GITHUB_REF" == "refs/tags/$TAG"')
+    attest = _index(steps, lambda s: s.get("uses", "").startswith("actions/attest-build-provenance@"))
     publish = find("gh release create")
-    order = [tag, master, changelog, build, freeze, verify, publish]
+    order = [tag, master, changelog, build, freeze, verify, signer_ref, attest, publish]
     assert None not in order, order
-    assert tag < master <= changelog < build < freeze < verify < publish, order
+    assert tag < master <= changelog < build < freeze < verify < signer_ref < attest < publish, order
+    assert steps[attest]["with"]["subject-path"] == "${{ env.ZIP }}"
     assert build < pip, "the build must run before pip writes anything"
     v = steps[verify]["run"]
     for flag in ("--scrubbed", '--expect-commit "$SHA"', '--tag "$TAG"'):
