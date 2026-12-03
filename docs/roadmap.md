@@ -2,7 +2,7 @@
 
 ## 4.3.2 closeout
 
-Verify the public ZIP's digest and source commit, prepare the Nexus pack and close [#32](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit/issues/32) with the test correction in the release. The daily update check and opt-out shipped in 4.3.0. The previously named 4.4 branch shipped in 4.3.1. The review found no 4.3.3 milestone. [4.3.2 publication workflow](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit/actions/runs/47034085855)
+The [4.3.2 GitHub release](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit/releases/tag/v4.3.2) published from `5b2f86b`. The local Nexus pack passed the GitHub digest and source-commit checks. [#32](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit/issues/32) closed against the shipped test correction. The daily update check and opt-out shipped in 4.3.0. The previously named 4.4 branch shipped in 4.3.1. The review found no 4.3.3 milestone.
 
 ## 4.4 release work
 
