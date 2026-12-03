@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.4.0 — unreleased
+
+- The release workflow attests the main toolkit ZIP. The updater checks the attestation for 4.4.0 and newer when
+  GitHub CLI is available and reports which verification ran before staging an upgrade.
+- Housekeep checks archive restore destinations before extraction, uses a read-tracking probe on the task's local
+  volume, and distinguishes attempted recycling from items left unattempted at the batch deadline.
+- Shared preservation core pinned to 08fd453. The pin includes the recycle batch deadline, guarded-update review
+  provenance and candidate filtering, and Unicode launcher fixes.
+
 ## v4.3.2 — 2026-12-02
 
 - **Headless runs keep SkyrimNet's memories as they were.** A test game loads a copy of a real save, so SkyrimNet

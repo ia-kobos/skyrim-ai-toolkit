@@ -355,6 +355,23 @@ def test_a_pending_retirement_also_keeps_its_twin_local(tmp_path):
     assert 'retired' in b.retired_twin(tmp_path, source, files)
 
 
+def test_a_share_disappearing_after_its_parent_was_seen_is_not_proof_of_retirement(tmp_path, monkeypatch):
+    archive = tmp_path / "object.zip"
+    assert b._provably_gone(archive)
+    original = b.os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if Path(path) == archive:
+            error = FileNotFoundError(2, "network path missing", str(path))
+            error.winerror = 53
+            raise error
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(b.os, "lstat", lstat)
+    assert not b._provably_gone(archive)
+    assert b._present(archive)
+
+
 def test_apply_refuses_a_retired_backups_twin_even_from_an_older_plan(setup):
     source, cfg, rows = archived(setup)
     before = b.plan(cfg)                       # nothing left to archive; build the action as a plan from before would

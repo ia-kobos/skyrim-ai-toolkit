@@ -1300,15 +1300,20 @@ def under_test_harness() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("HARNESS_FIXTURE_ROOT"))
 
 
-def _recycle_batch(recycler, batch) -> dict:
+def _recycle_batch(recycler, batch, deadline=None) -> dict:
     """A shell call that outlives its timeout is every item's failure to report, never a traceback."""
+    if deadline is not None and time.monotonic() >= deadline:
+        return dict.fromkeys(batch, "left in place: not attempted because the recycle deadline passed")
     try:
+        if recycler is recycle and deadline is not None:
+            return recycle(batch, deadline=deadline)
         return recycler(batch)
     except subprocess.TimeoutExpired as exc:
-        return {str(p): "the Recycle Bin call timed out ({} s): check this item".format(exc.timeout) for p in batch}
+        return {str(p): "unconfirmed: the Recycle Bin call timed out ({} s); check the Recycle Bin".format(exc.timeout)
+                for p in batch}
 
 
-def recycle(paths) -> dict:
+def recycle(paths, *, deadline=None) -> dict:
     """Send eligible paths directly to Windows recycling and verify each destination."""
     paths = [str(p) for p in paths]
     if not paths:
@@ -1326,7 +1331,8 @@ def recycle(paths) -> dict:
     if eligible:
         from modding_harness.windows_recycle import recycle as recycle_items
 
-        for p, why in recycle_items(eligible).items():
+        options = {} if deadline is None else {"deadline": deadline}
+        for p, why in recycle_items(eligible, **options).items():
             # The shared helpers test each result for truth: an empty or odd failure must never read as success.
             refused[p] = why if why is None or (isinstance(why, str) and why) else \
                 "the recycler reported a failure without a message ({!r})".format(why)
@@ -1660,6 +1666,7 @@ def apply(plan_doc: dict, cfg, only=None, recycler=recycle, now: float | None = 
     guard = Guard(cfg)
     memo = _Memo()
     order = [c for c in CLASSES if not only or c in only]
+    recycle_deadline = None if deadline is None else time.monotonic() + (deadline - time.time())
     failed = deferred = 0
     totals = {}
     for cls in order:
@@ -1719,13 +1726,13 @@ def apply(plan_doc: dict, cfg, only=None, recycler=recycle, now: float | None = 
             victims = [str(v) for _, rec in archived for v in rec["victims"]]
             res = {}
             for i in range(0, len(victims), RECYCLE_BATCH):
-                res.update(_recycle_batch(recycler, victims[i:i + RECYCLE_BATCH]))
+                res.update(_recycle_batch(recycler, victims[i:i + RECYCLE_BATCH], recycle_deadline))
             for a, rec in archived:
                 left = {v: res.get(str(v), "no result reported") for v in rec["victims"]}
                 left = {str(v): e for v, e in left.items() if e}
                 if left:
                     ha.note_leftovers(Path(a["path"]), left)
-                    print("  PARTIAL  {:<11} {}  ({} item(s) left in place: {}; zip is complete: {})".format(
+                    print("  PARTIAL  {:<11} {}  ({} item(s) not confirmed recycled: {}; zip is complete: {})".format(
                         cls, a["path"], len(left), next(iter(left.values())), rec["zip"]))
                     failed += 1
                 else:
@@ -1758,7 +1765,7 @@ def apply(plan_doc: dict, cfg, only=None, recycler=recycle, now: float | None = 
             paths = [a["path"] for a in to_recycle]
             res = {}
             for i in range(0, len(paths), RECYCLE_BATCH):
-                res.update(_recycle_batch(recycler, paths[i:i + RECYCLE_BATCH]))
+                res.update(_recycle_batch(recycler, paths[i:i + RECYCLE_BATCH], recycle_deadline))
             for a in to_recycle:
                 err = res.get(a["path"], "no result reported")
                 if err:

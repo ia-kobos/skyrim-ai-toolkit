@@ -39,7 +39,7 @@ def installed_version(root):
     return match.group(1) if match and release.parse_version(match.group(1)) else None
 
 
-PROFILE = release.ReleaseProfile(REPO, ASSET, "The Skyrim toolkit", installed_version)
+PROFILE = release.ReleaseProfile(REPO, ASSET, "The Skyrim toolkit", installed_version, attest_from="4.4.0")
 
 
 GIT_BASH = "C:/Program Files/Git/bin/bash.exe"

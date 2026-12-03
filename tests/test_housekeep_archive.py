@@ -264,6 +264,24 @@ class ArchiveFolder(Base):
             ha.archive_folder(t, self.nas, self.recycler)
         self.assertFalse(self.nas.exists())
 
+    def test_restore_sidecar_clash_is_refused_before_any_write(self):
+        t = self.task()
+        touch(t / "README.md", b"edited since archiving")
+        archive = self.d / "old.zip"
+        stub = t / ha.STUB
+        receipt = json.dumps({"zip": str(archive), "kept_local": ["README.md"]})
+        stub.write_text(f"<!-- {receipt} -->", encoding="utf-8")
+        before = tree_hash(t)
+        for member in ("README.md.from-archive", "README.md.from-archive/child.txt"):
+            with self.subTest(member=member):
+                with zipfile.ZipFile(archive, "w") as z:
+                    z.writestr("extra.txt", b"another archived file")
+                    z.writestr("README.md", b"the archived readme")
+                    z.writestr(member, b"an unrelated archived file")
+                with self.assertRaisesRegex(ha.ArchiveError, "sidecar clashes"):
+                    ha.restore_archive(stub)
+                self.assertEqual(before, tree_hash(t))
+
     def test_ownership_receipt_is_refused_by_archive_helper(self):
         t = self.task()
         touch(t / 'owned-session.json', b'{"Id":123}')
@@ -282,7 +300,7 @@ class ArchiveFolder(Base):
         t = self.task()
         rec = ha.archive_folder(t, self.nas, lambda ps: {str(p): "in use" for p in ps})
         self.assertTrue(rec["recycle_failed"])
-        self.assertIn("Still here", (t / ha.STUB).read_text(encoding="utf-8"))
+        self.assertIn("Recycle incomplete", (t / ha.STUB).read_text(encoding="utf-8"))
 
 
 class DoneTest(Base):
@@ -400,6 +418,25 @@ class DoneTest(Base):
 
 
 class Selection(DoneTest):
+    @unittest.skipUnless(os.name == "nt", "the other-volume fallback needs Windows fixed-volume discovery")
+    def test_read_tracking_probes_the_task_volume_when_system_temp_is_elsewhere(self):
+        system_temp = self.d / "system-temp"
+        task = self.d / "task-volume"
+        system_temp.mkdir()
+        task.mkdir()
+        real_stat = Path.stat
+
+        def stat_on_other_volume(path, *args, **kwargs):
+            record = real_stat(path, *args, **kwargs)
+            return SimpleNamespace(st_dev=record.st_dev + 1) if path == system_temp else record
+
+        with patch.object(Path, "stat", stat_on_other_volume), \
+             patch.object(ha.tempfile, "gettempdir", return_value=str(system_temp)), \
+             patch.object(ha.tempfile, "TemporaryDirectory", wraps=tempfile.TemporaryDirectory) as probe:
+            ha.reads_recorded(task, {})
+        probe.assert_called_once_with(dir=task)
+        self.assertEqual(list(task.iterdir()), [])
+
     reads = True          # the probe's answer, pinned: CI runners may not record last-access times
 
     def plan_paths(self):
