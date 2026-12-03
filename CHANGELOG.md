@@ -6,6 +6,10 @@
   GitHub CLI is available and reports which verification ran before staging an upgrade.
 - Housekeep checks archive restore destinations before extraction, uses a read-tracking probe on the task's local
   volume, and distinguishes attempted recycling from items left unattempted at the batch deadline.
+- Housekeep can set an interrupted retirement marker aside through the existing prune plan after verifying that
+  its archive is intact and the obsolete declaration was withdrawn.
+- The PowerShell guard uses its verified source and destination for a fully readable incoming move. An unreadable
+  splat still receives the protected-root check.
 - Shared preservation core pinned to 08fd453. The pin includes the recycle batch deadline, guarded-update review
   provenance and candidate filtering, and Unicode launcher fixes.
 

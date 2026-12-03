@@ -106,6 +106,30 @@ def test_splat_move_of_an_install_subfolder_out_is_a_delete(verb, cwd):
     assert v.decision == "deny" and ids[0] == "S-DEL-INSTALL", (v, ids)
 
 
+@pytest.mark.parametrize("cwd", CWDS)
+def test_resolved_source_with_protected_destination_matches_literal(cwd):
+    dest = ROOT + "/Data"
+    source = "C:/scratch/ordinary.txt"
+    direct, direct_ids = judge("Move-Item -LiteralPath '%s' -Destination '%s'" % (source, dest), cwd)
+    splat, splat_ids = judge("$p=@{LiteralPath='%s'; Destination='%s'}; Move-Item @p" % (source, dest), cwd)
+    assert direct.decision != "deny" and "S-MOVE-ROOT" not in direct_ids
+    assert splat.decision == direct.decision and splat_ids == direct_ids
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_unresolved_move_source_with_a_protected_destination_is_refused(cwd):
+    command = "$p=@{LiteralPath=$candidate; Destination='%s/Data'}; Move-Item @p" % ROOT
+    verdict, rules = judge(command, cwd)
+    assert verdict.decision == "deny" and "S-MOVE-ROOT" in rules
+
+
+@pytest.mark.parametrize("cwd", CWDS)
+def test_protected_splat_source_is_refused_even_with_a_protected_destination(cwd):
+    command = "$p=@{LiteralPath='%s/Data'; Destination='%s/Saves'}; Move-Item @p" % (ROOT, CONFIG)
+    verdict, rules = judge(command, cwd)
+    assert verdict.decision == "deny" and "S-MOVE-ROOT" in rules
+
+
 ALLOWED = [
     "Move-Item -LiteralPath '%s/Saves/a.ess' -Destination 'C:/elsewhere'" % CONFIG,
     "Rename-Item -LiteralPath '%s/Saves/a.ess' -NewName 'b.ess'" % CONFIG,

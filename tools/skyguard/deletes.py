@@ -978,7 +978,20 @@ def scan(command: str, parsed, roots, cwd: str = "", env: Optional[Mapping[str, 
                     return True
         return False
 
+    literal_moves = {id(original): literal for original, literal in
+                     getattr(parsed, "literal_move_splats", ())} if parsed.ok else {}
     for i, e in enumerate(parsed.execs):
+        literal_move = literal_moves.get(id(e))
+        if literal_move is not None:
+            # Only the proven incoming move uses its explicit spelling in this scan. The original remains
+            # visible to all other rules and still participates in the pipeline context.
+            words = dict(zip(literal_move.argv[::2], literal_move.argv[1::2]))
+            source = targets.resolve_operand(literal_move, words["-LiteralPath"], cwd, env)
+            dest = targets.resolve_operand(literal_move, words["-Destination"], cwd, env)
+            if (source is not None and dest is not None and not place(source)[0]
+                    and not targets.covers_protected(place(source)[1], roots)
+                    and targets.zone(place(dest)[1], roots) in RULE_OF):
+                continue
         if is_opaque(e):
             opaque = True
         e = substituted(e)

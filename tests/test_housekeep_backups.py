@@ -355,6 +355,58 @@ def test_a_pending_retirement_also_keeps_its_twin_local(tmp_path):
     assert 'retired' in b.retired_twin(tmp_path, source, files)
 
 
+def interrupted_before_recycle(setup):
+    _, cfg, rows = archived(setup)
+    records = [json.loads(Path(row['receipt']).read_text(encoding='utf-8')) for row in rows]
+    cfg['backup_archive']['obsolete'] = {
+        record['id']: dict(basis='operator-confirmed-obsolete', reason='fixture', evidence='fixture')
+        for record in records
+    }
+    doc = b.prune_plan(cfg)
+
+    def interrupted(_paths):
+        raise InterruptedError('fixture stopped before recycling')
+
+    with pytest.raises(InterruptedError):
+        b.prune(doc, cfg, b.digest(doc), interrupted)
+    cfg['backup_archive']['obsolete'] = {}
+    return cfg, records
+
+
+def test_prune_releases_a_verified_intact_archive_from_its_stale_pending_marker(setup):
+    cfg, records = interrupted_before_recycle(setup)
+    vault = Path(cfg['backup_archive']['destination'])
+    plan = b.prune_plan(cfg)
+    assert len(plan['clear_pending']) == len(records)
+    assert not plan['objects'] and not plan['records']
+    markers = {path.name: path.read_bytes() for path in (vault / 'retired').glob('*.pending')}
+    assert b.prune(plan, cfg, b.digest(plan)) == []
+    assert not list((vault / 'retired').glob('*.pending'))
+    for name, original in markers.items():
+        saved, = (vault / 'retired').glob(name.replace('.pending', '.cleared-*'))
+        assert saved.read_bytes() == original
+    for record in records:
+        assert not b.retired_twin(vault, Path(record['source']), record['files'])
+    assert all(row['state'] == 'retained' for row in b.review(cfg))
+
+
+def test_pending_recovery_rechecks_the_exact_marker_and_serializes_writers(setup):
+    from modding_harness.locking import exclusive
+
+    cfg, _ = interrupted_before_recycle(setup)
+    vault = Path(cfg['backup_archive']['destination'])
+    plan = b.prune_plan(cfg)
+    with exclusive(vault / '.retirement.lock', wait=0):
+        with pytest.raises(TimeoutError, match='lock is busy'):
+            b.prune(plan, cfg, b.digest(plan))
+    pending = next((vault / 'retired').glob('*.pending'))
+    pending.write_bytes(pending.read_bytes() + b'\n')
+    with pytest.raises(b.Refused, match='approval mismatch'):
+        b.prune(plan, cfg, b.digest(plan))
+    assert pending.exists()
+    assert not list((vault / 'retired').glob('*.cleared-*'))
+
+
 def test_a_share_disappearing_after_its_parent_was_seen_is_not_proof_of_retirement(tmp_path, monkeypatch):
     archive = tmp_path / "object.zip"
     assert b._provably_gone(archive)

@@ -149,6 +149,9 @@ class Parsed(NamedTuple):
     # Move splat fix: each PowerShell move/rename whose splat (or $PSDefaultParameterValues) the parser could not read,
     # with the code text it came from. writes.scan fails closed on these (S-MOVE-ROOT).
     unread_splats: Tuple[Tuple[Exec, str], ...] = ()
+    # A single readable move splat and its explicit LiteralPath/Destination spelling. Only the delete scan uses
+    # this evidence to suppress a redundant unresolved-source result after it resolves both paths.
+    literal_move_splats: Tuple[Tuple[Exec, Exec], ...] = ()
 
 
 class _ListItem(str):
@@ -3738,7 +3741,7 @@ def splat_execs(e: Exec, command: Optional[str]) -> Tuple[List[Exec], bool]:
     return [x], True
 
 
-def _with_splats(ctx: _Ctx, command: str) -> Tuple[Tuple[Exec, ...], Tuple[Tuple[Exec, str], ...]]:
+def _with_splats(ctx: _Ctx, command: str):
     """(the execs, each splatted move or rename followed by its literal spelling (splat_execs); the movers that could
     not be read, with their code text). M2 (review of 54a1dae): a table is read only from the ROOT command, for a mover
     that came from it. One from a -c string, a decoded command or a block is never read (another shell may have
@@ -3746,6 +3749,7 @@ def _with_splats(ctx: _Ctx, command: str) -> Tuple[Tuple[Exec, ...], Tuple[Tuple
     root's."""
     out: List[Exec] = []
     unread: List[Tuple[Exec, str]] = []
+    literal_moves: List[Tuple[Exec, Exec]] = []
     psdefault = bool(_PSDEFAULT.search(assign.normalize(command)))
     for e in ctx.out:
         out.append(e)
@@ -3759,17 +3763,22 @@ def _with_splats(ctx: _Ctx, command: str) -> Tuple[Tuple[Exec, ...], Tuple[Tuple
         out += spelled
         if not certain:
             unread.append((e, src or command))
-    return tuple(out), tuple(unread)
+        elif (e.program == "move-item" and len(e.argv) == 1 and not e.redirects and e.stdin_from != "pipe"
+              and len(spelled) == 1 and len(spelled[0].argv) == 4
+              and set(spelled[0].argv[::2]) == {"-LiteralPath", "-Destination"}):
+            literal_moves.append((e, spelled[0]))
+    return tuple(out), tuple(unread), tuple(literal_moves)
 
 
 def _parse_one(command: str, dialect: str) -> Parsed:
     ctx = _Ctx(command, dialect)
     try:
         _sub(command, dialect, 0, "", ctx)
-        execs, unread = _with_splats(ctx, command)
-        return Parsed(execs, True, "", ctx.unread, tuple(ctx.codes), tuple(ctx.xargs), tuple(ctx.unnamed), unread)
+        execs, unread, literal_moves = _with_splats(ctx, command)
+        return Parsed(execs, True, "", ctx.unread, tuple(ctx.codes), tuple(ctx.xargs), tuple(ctx.unnamed),
+                      unread, literal_moves)
     except ParseError as e:
-        execs, unread = _with_splats(ctx, command)
+        execs, unread, _ = _with_splats(ctx, command)
         return Parsed(execs, False, "%s: %s" % (dialect, e), ctx.unread, tuple(ctx.codes), tuple(ctx.xargs),
                       tuple(ctx.unnamed), unread)
     except Exception as e:  # a bug here must read as "could not parse", never as an allow
@@ -3790,6 +3799,6 @@ def parse(command: str, shell: str = "") -> Parsed:
         a, b = _parse_one(command, "bash"), _parse_one(command, "powershell")
         return Parsed(a.execs + b.execs, a.ok and b.ok, "; ".join(x for x in (a.why, b.why) if x),
                       a.unread or b.unread, a.codes + b.codes, a.xargs + b.xargs, a.unnamed + b.unnamed,
-                      a.unread_splats + b.unread_splats)
+                      a.unread_splats + b.unread_splats, a.literal_move_splats + b.literal_move_splats)
     except Exception as e:
         return Parsed((), False, "internal error: %s: %s" % (type(e).__name__, e))
