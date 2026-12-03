@@ -1,6 +1,6 @@
 # Changelog
 
-## v4.4.0 — unreleased
+## v4.4.0 — 2026-12-03
 
 - The release workflow attests the main toolkit ZIP. The updater checks the attestation for 4.4.0 and newer when
   GitHub CLI is available and reports which verification ran before staging an upgrade.
