@@ -8442,11 +8442,11 @@ _T7 = [
      'if [ ! -f "$GAME_DIR/.claude/settings.local.json" ]',
      _T7S + "test_each_value_configures_exactly_its_agents[codex]", "t7-settings-local-only-for-claude"),
     # ...and setup says so plainly
-    ("setup.sh", '    echo "  Claude Code: NOT CONFIGURED -- CLAUDE.md has no paths filled in (this run: --agent $AGENT_SEL)."',
+    ("setup.sh", '    echo "  Claude Code: NOT CONFIGURED -- CLAUDE.md has no paths filled in (this run\'s agents: $AGENT_SEL)."',
      "    :", _T7S + "test_each_value_configures_exactly_its_agents[codex]", "t7-says-claude-unconfigured"),
     ("setup.sh", '    echo "  Codex:       NOT CONFIGURED -- .codex/hooks.json is not rendered for this folder, so Codex runs here"',
      "    :", _T7S + "test_each_value_configures_exactly_its_agents[claude]", "t7-says-codex-unconfigured"),
-    ("setup.sh", 'if [ "$AGENT_SEL" = "codex" ] && { [ "$CODEX_STATE" != "configured" ]',
+    ("setup.sh", 'if [ "$AGENT_SEL" = "codex" ] && [ -z "$UPDATE_AGENTS_FROM" ] && { [ "$CODEX_STATE" != "configured" ]',
      'if false && { [ "$CODEX_STATE" != "configured" ]',
      _T7S + "test_codex_by_name_exits_1_when_codex_cannot_be_configured", "t7-codex-by-name-unconfigured-is-exit-1"),
     # partial state: any placeholder left makes the file unconfigured
