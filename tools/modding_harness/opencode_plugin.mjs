@@ -274,6 +274,9 @@ return async ({ directory, client }) => {
   const callKey = input => JSON.stringify([input.sessionID ?? "", input.callID ?? ""])
   const serverRow = server => ({ server, prefix: server.replace(/[^a-zA-Z0-9_-]/g, "_") + "_" })
   const MCP_STATES = new Set(["connected", "disabled", "failed", "needs_auth", "needs_client_registration"])
+  // The toolkit's session notice (a newer release is out; an earlier update failed), asked of the adapter
+  // ONCE per session: the adapter hands each notice out once, but the system prompt is rebuilt every turn.
+  const sessionNotes = new Map()
   const remember = (key, note) => {
     if (note) advisories.set(key, advisories.has(key) ? advisories.get(key) + "\n\n" + note : note)
   }
@@ -439,6 +442,18 @@ return async ({ directory, client }) => {
     "experimental.chat.system.transform": async (_input, output) => {
       if (output && Array.isArray(output.system)) {
         output.system.push(existsSync(adapter) ? BANNER : "GUARDS NOT LIVE: the guard adapter is missing, so every judged tool call will be refused until it is restored.")
+        const session = _input?.sessionID ?? ""
+        if (!sessionNotes.has(session) && existsSync(adapter)) {
+          // Its own adapter event: an adapter without it answers inert or fails, and a failed ask adds nothing. A
+          // missing notice must never cost the banner, nor repeat the preferences the "session" event gives.
+          let note = ""
+          try {
+            const verdict = await ask("notice", { tool: "notice" }, {})
+            note = verdict.decision === "advise" && !verdict.inert && typeof verdict.context === "string" ? verdict.context : ""
+          } catch {}
+          sessionNotes.set(session, note)
+        }
+        if (sessionNotes.get(session)) output.system.push(sessionNotes.get(session))
         if (existsSync(join(directory, "KNOWLEDGEBASE.local.md"))) {
           try {
             const verdict = await ask("session", { tool: "preferences" }, {})

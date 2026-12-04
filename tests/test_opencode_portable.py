@@ -145,3 +145,20 @@ def test_system_context_reinjects_preferences_after_each_transform(tmp_path):
     for row in result:
         context = "\n".join(row["output"]["system"])
         assert "Keep my working notes." in context and "Unclassified evidence." not in context
+
+
+def test_opencode_sessions_hear_the_toolkit_notice_on_every_turn(tmp_path):
+    """4.4.1: OpenCode users were never told of a newer release or a failed update (Claude Code and Codex were, at
+    session start). The shipped plugin asks the adapter's notice event once per session and keeps the line."""
+    root, _ = run_plugin(tmp_path, [])
+    transform = {"hook": "experimental.chat.system.transform", "input": {"sessionID": "s"}, "output": {"system": []}}
+    _, quiet = run_plugin(tmp_path, [transform])
+    assert len(quiet[0]["output"]["system"]) == 1                     # nothing to say: only the banner
+    (root / "tools" / "agent-harness.py").write_text("")
+    marker = root / ".modding-agent-harness" / "update-failed.json"
+    marker.parent.mkdir()
+    marker.write_text('{"v": 1}')
+    _, result = run_plugin(tmp_path, [transform, transform])
+    for row in result:
+        notes = [line for line in row["output"]["system"] if "TOOLKIT UPDATE NEEDS THE USER" in line]
+        assert len(notes) == 1, row                                     # red if a later turn drops or repeats it

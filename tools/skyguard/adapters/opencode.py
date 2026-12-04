@@ -11,6 +11,13 @@ from .. import patch_paths, portable, prefs
 def handle(raw, project, event="pre"):
     try:
         action = transport.normalize("opencode", raw, shell_patch=patch_paths.shell_patch)
+        if event == "notice":
+            # The once-per-version "a newer toolkit release is out" line (and a failed update's warning), as Claude
+            # Code and Codex get it at session start; the shared plugin asks once per session and keeps it.
+            from .. import update_check
+            text = update_check.session_note(project)
+            return {"v": 1, "decision": "advise" if text else "allow", "inert": False,
+                    "reason": None, "context": text or None}
         if event == "session":
             text = prefs.render(project)
             return {"v": 1, "decision": "advise" if text else "allow", "inert": False,
