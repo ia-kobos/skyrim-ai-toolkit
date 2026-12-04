@@ -741,3 +741,60 @@ def test_a_stale_hooks_json_new_is_removed_even_when_nothing_renders(game_dir):
     run_setup(game_dir, env_overrides={"PATH": env["PATH"] + os.pathsep + os.path.dirname(BASH)},
               args=("--agent", "codex"))
     assert not (game_dir / ".codex" / "hooks.json.new").exists()
+
+
+# ------------------------------------------------------------- 4.4.1: a toolkit update keeps the install's agents --
+# A guarded update re-runs `setup.sh --agent auto --guarded-update-python PY`. Auto used to mean PATH: a Claude-only
+# install updated from a shell with OpenCode on PATH gained AGENTS.md, and an install for Antigravity or another generic
+# agent (nothing on PATH) gained every agent. Inside an update, auto now means the agents this install was set up for.
+
+RECORD = ".modding-agent-harness/setup-agents"
+
+
+def update_rerun(game, tmp_path, stubs=(), hide=""):
+    """Setup as a guarded update runs it, from a shell whose PATH holds exactly `stubs` of the agents."""
+    stubdir = stub_bin(tmp_path, **{s: "echo stub" for s in stubs})
+    return run_setup(game, shim_path=True, args=("--agent", "auto", "--guarded-update-python", sys.executable),
+                     env_overrides={"PATH": path_with(stubdir, BIN), "FAKE_WHICH_MISSING": hide})
+
+
+def test_every_run_records_the_agents_it_set_up_and_adds_to_the_record(game_dir):
+    assert run_setup(game_dir, args=("--agent", "claude")).returncode == 0
+    assert (game_dir / RECORD).read_text().split() == ["claude"]
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    assert (game_dir / RECORD).read_text().split() == ["claude", "generic"]     # red if a run replaces the record
+
+
+def test_an_update_sets_up_the_recorded_agents_not_the_ones_on_path(game_dir, tmp_path):
+    assert run_setup(game_dir, args=("--agent", "claude")).returncode == 0
+    r = update_rerun(game_dir, tmp_path, stubs=("claude", "opencode"), hide="codex")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "this install's, recorded by setup -> configuring: claude (toolkit update)" in r.stdout, r.stdout[:900]
+    assert configured(game_dir, "CLAUDE.md") and not configured(game_dir, "AGENTS.md")   # red: PATH gave "all"
+
+
+def test_a_generic_install_stays_generic_through_an_update_with_no_agent_on_path(game_dir, tmp_path):
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "-> configuring: generic (toolkit update)" in r.stdout, r.stdout[:900]
+    assert configured(game_dir, "AGENTS.md") and not configured(game_dir, "CLAUDE.md")   # red: none found gave "all"
+
+
+def test_an_install_set_up_before_the_record_is_read_from_the_files_setup_filled_in(game_dir, tmp_path):
+    assert run_setup(game_dir, args=("--agent", "claude")).returncode == 0
+    (game_dir / RECORD).unlink()                                  # 4.4.0 and older wrote no record
+    r = update_rerun(game_dir, tmp_path, stubs=("opencode",), hide="claude codex")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "the files an earlier setup filled in -> configuring: claude (toolkit update)" in r.stdout, r.stdout[:900]
+    assert configured(game_dir, "CLAUDE.md") and not configured(game_dir, "AGENTS.md")
+    assert (game_dir / RECORD).read_text().split() == ["claude"]  # and the update writes the record for next time
+
+
+def test_a_plain_auto_run_still_follows_path_when_a_record_exists(game_dir, tmp_path):
+    """Only a toolkit update reads the record; a user re-running setup by hand gets PATH's agents, as documented."""
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    r = run_setup(game_dir, shim_path=True, env_overrides={
+        "PATH": path_with(stub_bin(tmp_path, claude="echo stub"), BIN), "FAKE_WHICH_MISSING": "codex opencode"})
+    assert "-> configuring: claude (--agent auto)" in r.stdout, r.stdout[:900]
+    assert (game_dir / RECORD).read_text().split() == ["generic", "claude"]

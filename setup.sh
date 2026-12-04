@@ -113,6 +113,57 @@ case "$AGENT_SEL" in
     opencode) DO_OPENCODE=1 ;;
     all) DO_CLAUDE=1; DO_CODEX=1; DO_OPENCODE=1 ;;
 esac
+# --- A toolkit update re-runs setup: the agents this install was set up for, never what PATH holds -----------------
+# Every run records the agents it set up (AGENTS_RECORD, below, added to what an earlier run recorded). A guarded update
+# runs `--agent auto`; that used to configure whatever was on the updating shell's PATH, and EVERY agent when none was
+# (an Antigravity or other generic install gained Claude Code, Codex and OpenCode). Inside an update, auto now means the
+# recorded agents. An install set up before the record existed (4.4.0 and older) is read from what setup filled in:
+# CLAUDE.md -> Claude Code, .codex/hooks.json -> Codex, AGENTS.md alone -> the neutral target (generic and OpenCode
+# set up the same files). Nothing recorded or filled in: PATH, as before.
+AGENTS_RECORD="$GAME_DIR/.modding-agent-harness/setup-agents"
+recorded_agents() {
+    local word out=""
+    [ -f "$AGENTS_RECORD" ] || return 0
+    for word in $(tr -d '\r' < "$AGENTS_RECORD"); do
+        case "$word" in
+            claude|codex|generic|opencode) case " $out " in *" $word "*) ;; *) out="${out:+$out }$word" ;; esac ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+filled_in_agents() {
+    local out="" placeholders='{{GAME_ROOT}}\|{{CONFIG_DIR}}\|{{LOADORDER_DIR}}\|{{SKYRIM_FOLDER}}\|{{MOD_MANAGER_PATHS}}'
+    if [ -f "$GAME_DIR/CLAUDE.md" ] && ! grep -q "$placeholders" "$GAME_DIR/CLAUDE.md"; then out="claude"; fi
+    if [ -n "$CODEX_WIN" ] && [ -f "$GAME_DIR/.codex/hooks.json" ] && ! grep -q '{{CODEX_ROOT' "$GAME_DIR/.codex/hooks.json"; then
+        out="${out:+$out }codex"
+    elif [ -f "$GAME_DIR/AGENTS.md" ] && ! grep -q "$placeholders" "$GAME_DIR/AGENTS.md"; then
+        out="${out:+$out }generic"
+    fi
+    printf '%s' "$out"
+}
+UPDATE_AGENTS_FROM=""
+if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
+    UPDATE_AGENTS="$(recorded_agents)"
+    UPDATE_AGENTS_FROM="recorded by setup"
+    if [ -z "$UPDATE_AGENTS" ]; then
+        UPDATE_AGENTS="$(filled_in_agents)"
+        UPDATE_AGENTS_FROM="the files an earlier setup filled in"
+    fi
+    if [ -n "$UPDATE_AGENTS" ]; then
+        DO_CLAUDE=""; DO_CODEX=""; DO_PORTABLE=""; DO_OPENCODE=""
+        for word in $UPDATE_AGENTS; do
+            case "$word" in
+                claude) DO_CLAUDE=1 ;;
+                codex) DO_CODEX=1 ;;
+                generic) DO_PORTABLE=1 ;;
+                opencode) DO_OPENCODE=1 ;;
+            esac
+        done
+        AGENT_SEL="$UPDATE_AGENTS"
+    else
+        UPDATE_AGENTS_FROM=""
+    fi
+fi
 if [ "$AGENT_SEL" = "codex" ] && [ -z "$CODEX_WIN" ]; then
     echo "setup.sh: --agent codex: the toolkit's Codex support is Windows-only (Codex on Linux, macOS or WSL is" >&2
     echo "not supported), and this folder is not a Windows path ($GAME_ROOT_WIN). Nothing was changed." >&2
@@ -152,7 +203,11 @@ echo "============================================"
 echo ""
 echo "Game directory: $GAME_ROOT_WIN"
 case "$AGENT_ARG" in
-    auto) echo "Agents: ${AGENTS_FOUND:-none found on PATH} -> configuring: $AGENT_SEL (--agent auto)" ;;
+    auto) if [ -n "$UPDATE_AGENTS_FROM" ]; then
+              echo "Agents: this install's, $UPDATE_AGENTS_FROM -> configuring: $AGENT_SEL (toolkit update)"
+          else
+              echo "Agents: ${AGENTS_FOUND:-none found on PATH} -> configuring: $AGENT_SEL (--agent auto)"
+          fi ;;
     *) echo "Agents: configuring $AGENT_SEL (--agent $AGENT_ARG)" ;;
 esac
 [ -z "${CLAUDE_VER_NOTE:-}" ] || echo "$CLAUDE_VER_NOTE"
@@ -1503,6 +1558,22 @@ if [ -n "$SETUP_PROBLEMS" ]; then
     echo "Setup did NOT finish: fix what is listed under Setup INCOMPLETE above, then run bash setup.sh again."
 else
     echo "You're ready to go! Start your agent in this folder and ask it about your mods."
+fi
+
+# --- Record the agents this run set up, added to what earlier runs recorded (a toolkit update re-runs setup for exactly
+# these; see AGENTS_RECORD above). Best effort: a record that cannot be written leaves an update to read the files.
+RECORD_AGENTS="$(recorded_agents)"
+for word in ${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}; do
+    case " $RECORD_AGENTS " in *" $word "*) ;; *) RECORD_AGENTS="${RECORD_AGENTS:+$RECORD_AGENTS }$word" ;; esac
+done
+if [ -n "$RECORD_AGENTS" ]; then
+    if mkdir -p "$GAME_DIR/.modding-agent-harness" 2>/dev/null && printf '%s\n' "$RECORD_AGENTS" > "$AGENTS_RECORD.new" 2>/dev/null \
+        && mv -f "$AGENTS_RECORD.new" "$AGENTS_RECORD" 2>/dev/null; then
+        echo "Agents recorded for toolkit updates: $RECORD_AGENTS (.modding-agent-harness/setup-agents)"
+    else
+        rm -f "$AGENTS_RECORD.new" 2>/dev/null
+        echo "Could not record the agents for toolkit updates; an update will read them from the files setup filled in."
+    fi
 fi
 
 # --- Exit status: 0, or 1 when something this run was explicitly asked to do did not happen ---
