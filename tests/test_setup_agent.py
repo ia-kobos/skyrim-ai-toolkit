@@ -801,6 +801,10 @@ def test_an_older_generic_install_whose_claude_md_the_update_filled_in_is_not_cl
     for mark in DOC_MARKS + ("{{SKYRIM_FOLDER}}",):
         text = text.replace(mark, "C:/Games/Skyrim")
     claude_md.write_text(text, encoding="utf-8", newline="\n")   # as the update's renderer leaves it
+    if WIN:                                                        # the update renders the Codex hooks too
+        hooks = game_dir / ".codex" / "hooks.json"
+        hooks.write_text(hooks.read_text(encoding="utf-8").replace("{{CODEX_ROOT", "C:/Games/Skyrim{{"),
+                         encoding="utf-8", newline="\n")
     r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
     assert "-> configuring: generic (toolkit update)" in r.stdout, r.stdout[:900]
@@ -814,3 +818,13 @@ def test_a_plain_auto_run_still_follows_path_when_a_record_exists(game_dir, tmp_
         "PATH": path_with(stub_bin(tmp_path, claude="echo stub"), BIN), "FAKE_WHICH_MISSING": "codex opencode"})
     assert "-> configuring: claude (--agent auto)" in r.stdout, r.stdout[:900]
     assert (game_dir / RECORD).read_text().split() == ["generic", "claude"]
+
+
+def test_a_plain_run_that_finds_no_agent_does_not_record_everything(game_dir, tmp_path):
+    """Release review 4.4.1: auto's "nothing on PATH, so all" fallback is not a choice. Recorded, it would make every
+    later update set up every agent again -- the bug this release fixes."""
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    r = run_setup(game_dir, shim_path=True, env_overrides={
+        "PATH": path_with(BIN), "FAKE_WHICH_MISSING": "claude codex opencode"})
+    assert "-> configuring: all (--agent auto)" in r.stdout, r.stdout[:900]
+    assert (game_dir / RECORD).read_text().split() == ["generic"]

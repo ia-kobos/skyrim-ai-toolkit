@@ -442,18 +442,20 @@ return async ({ directory, client }) => {
     "experimental.chat.system.transform": async (_input, output) => {
       if (output && Array.isArray(output.system)) {
         output.system.push(existsSync(adapter) ? BANNER : "GUARDS NOT LIVE: the guard adapter is missing, so every judged tool call will be refused until it is restored.")
-        const session = _input?.sessionID ?? ""
-        if (!sessionNotes.has(session) && existsSync(adapter)) {
+        // Once per chat session. OpenCode 1.18 also runs this hook without a sessionID (outside a chat): no notice
+        // there, or one shared entry would answer for every later session of the process. The PROMISE is kept, so
+        // two turns of a new session at once share one ask: release.note marks a version as told on the first read,
+        // and a second ask would come back empty.
+        const session = _input?.sessionID
+        if (session && !sessionNotes.has(session) && existsSync(adapter)) {
           // Its own adapter event: an adapter without it answers inert or fails, and a failed ask adds nothing. A
           // missing notice must never cost the banner, nor repeat the preferences the "session" event gives.
-          let note = ""
-          try {
-            const verdict = await ask("notice", { tool: "notice" }, {})
-            note = verdict.decision === "advise" && !verdict.inert && typeof verdict.context === "string" ? verdict.context : ""
-          } catch {}
-          sessionNotes.set(session, note)
+          sessionNotes.set(session, ask("notice", { tool: "notice" }, {}).then(
+            (verdict) => verdict.decision === "advise" && !verdict.inert && typeof verdict.context === "string" ? verdict.context : "",
+            () => ""))
         }
-        if (sessionNotes.get(session)) output.system.push(sessionNotes.get(session))
+        const note = session && sessionNotes.has(session) ? await sessionNotes.get(session) : ""
+        if (note) output.system.push(note)
         if (existsSync(join(directory, "KNOWLEDGEBASE.local.md"))) {
           try {
             const verdict = await ask("session", { tool: "preferences" }, {})

@@ -120,9 +120,9 @@ esac
 # recorded agents. An install set up before the record existed (4.4.0 and older) is read from what no update rewrites:
 # the update renders CLAUDE.md, AGENTS.md and (Windows) .codex/hooks.json for every install BEFORE setup runs, so those
 # say nothing. Claude Code: .claude/settings.local.json, which only a Claude Code setup creates and no update replaces.
-# Codex: its rendered hooks.json (Windows; the update renders it anyway, so this setup adds nothing the update did not).
-# Neither: the neutral target (generic and OpenCode set up the same files). Such a guess is used for this update only
-# and never recorded: the record holds only agents a setup was asked for. Nothing found at all: PATH, as before.
+# Otherwise the neutral target (generic and OpenCode set up the same files). Codex is never guessed: the update renders
+# its hooks for every Windows install anyway, so a rendered hooks.json says nothing. Such a guess is used for this
+# update only and never recorded: the record holds only agents a setup was asked for or found on PATH.
 AGENTS_RECORD="$GAME_DIR/.modding-agent-harness/setup-agents"
 recorded_agents() {
     local word out=""
@@ -135,14 +135,7 @@ recorded_agents() {
     printf '%s' "$out"
 }
 legacy_agents() {
-    local out=""
-    if [ -f "$GAME_DIR/.claude/settings.local.json" ]; then out="claude"; fi
-    if [ -n "$CODEX_WIN" ] && [ -f "$GAME_DIR/.codex/hooks.json" ] && ! grep -q '{{CODEX_ROOT' "$GAME_DIR/.codex/hooks.json"; then
-        out="${out:+$out }codex"
-    elif [ -z "$out" ] && [ -f "$GAME_DIR/AGENTS.md" ]; then
-        out="generic"
-    fi
-    printf '%s' "$out"
+    if [ -f "$GAME_DIR/.claude/settings.local.json" ]; then printf 'claude'; else printf 'generic'; fi
 }
 UPDATE_AGENTS_FROM=""
 if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
@@ -157,7 +150,7 @@ if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
         for word in $UPDATE_AGENTS; do
             case "$word" in
                 claude) DO_CLAUDE=1 ;;
-                codex) DO_CODEX=1 ;;
+                codex) [ -n "$CODEX_WIN" ] && DO_CODEX=1 ;;
                 generic) DO_PORTABLE=1 ;;
                 opencode) DO_OPENCODE=1 ;;
             esac
@@ -167,7 +160,7 @@ if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
         UPDATE_AGENTS_FROM=""
     fi
 fi
-if [ "$AGENT_SEL" = "codex" ] && [ -z "$CODEX_WIN" ]; then
+if [ "$AGENT_SEL" = "codex" ] && [ -z "$CODEX_WIN" ] && [ -z "$UPDATE_AGENTS_FROM" ]; then
     echo "setup.sh: --agent codex: the toolkit's Codex support is Windows-only (Codex on Linux, macOS or WSL is" >&2
     echo "not supported), and this folder is not a Windows path ($GAME_ROOT_WIN). Nothing was changed." >&2
     echo "Use --agent claude here." >&2
@@ -1108,7 +1101,7 @@ if [ -z "$DO_CODEX" ]; then
     elif [ -f "$CODEX_DEFS" ] && ! grep -q '{{CODEX_ROOT' "$CODEX_DEFS"; then
         CODEX_STATE="elsewhere"
     fi
-    echo "Codex hooks (.codex/hooks.json): not configured by this run (--agent $AGENT_SEL) -- left as they are."
+    echo "Codex hooks (.codex/hooks.json): not configured by this run (agents: $AGENT_SEL) -- left as they are."
 else
 echo "Configuring the Codex hooks (.codex/hooks.json)..."
 # A leftover from an interrupted run is never taken for the result: the renderer writes a fresh one.
@@ -1183,7 +1176,7 @@ case "$DOC" in
 esac
 echo ""
 if [ -z "$DOC_ON" ]; then
-    echo "$DOC: not configured by this run (--agent $AGENT_SEL) -- left as it is."
+    echo "$DOC: not configured by this run (agents: $AGENT_SEL) -- left as it is."
     continue
 fi
 echo "Configuring $DOC..."
@@ -1457,7 +1450,7 @@ if [ "$CLAUDE_STATE" = "incomplete" ]; then
 elif [ "$CLAUDE_STATE" = "configured" ]; then
     echo "  Claude Code: CONFIGURED -- CLAUDE.md has your paths; its configured hooks judge recognized calls once loaded."
 else
-    echo "  Claude Code: NOT CONFIGURED -- CLAUDE.md has no paths filled in (this run: --agent $AGENT_SEL)."
+    echo "  Claude Code: NOT CONFIGURED -- CLAUDE.md has no paths filled in (this run's agents: $AGENT_SEL)."
     echo "               Its hook scripts use the interpreter above; coverage needs loaded hooks. To set it up: bash setup.sh --agent claude"
 fi
 case "$CODEX_STATE/$AGENTS_DOC_STATE" in
@@ -1568,7 +1561,10 @@ fi
 RECORD_AGENTS="$(recorded_agents)"
 # An update that guessed (an install set up before 4.4.1) adds nothing: the next update guesses the same way.
 THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"
+# The update's guess for an older install, and auto's "nothing found on PATH, so everything" fallback, are not
+# choices: recording them would bring back every agent at every later update.
 [ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""
+[ "$AGENT_ARG" = "auto" ] && [ -z "$AGENTS_FOUND" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN=""
 for word in $THIS_RUN; do
     case " $RECORD_AGENTS " in *" $word "*) ;; *) RECORD_AGENTS="${RECORD_AGENTS:+$RECORD_AGENTS }$word" ;; esac
 done
@@ -1605,10 +1601,10 @@ if [ -n "$DO_OPENCODE" ]; then
         echo "See .opencode/SKYRIM-OPENCODE.md; verify the loaded banner and qualify actual blocking."
     else
         echo "!! OpenCode V1 plugin files are missing; this host has no toolkit interception here."
-        if [ "$AGENT_SEL" = "opencode" ]; then SETUP_RC=1; fi
+        if [ "$AGENT_SEL" = "opencode" ] && [ -z "$UPDATE_AGENTS_FROM" ]; then SETUP_RC=1; fi
     fi
 fi
-if [ "$AGENT_SEL" = "codex" ] && { [ "$CODEX_STATE" != "configured" ] || [ "$AGENTS_DOC_STATE" != "configured" ]; }; then
+if [ "$AGENT_SEL" = "codex" ] && [ -z "$UPDATE_AGENTS_FROM" ] && { [ "$CODEX_STATE" != "configured" ] || [ "$AGENTS_DOC_STATE" != "configured" ]; }; then
     echo ""
     echo "!! --agent codex: Codex is NOT configured (see above), so this run did not do what it was asked."
     SETUP_RC=1

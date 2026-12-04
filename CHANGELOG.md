@@ -7,14 +7,16 @@
   agent gained Claude Code, Codex and OpenCode, and a Claude Code install updated from a shell with OpenCode on PATH
   gained it too. Setup now records the agents it set up (`.modding-agent-harness/setup-agents`, added to by each run),
   and an update sets up exactly those. For an install set up by 4.4.0 or older, the update reads Claude Code from the
-  file only its setup creates, so a Codex, OpenCode or Antigravity install no longer gets Claude Code's setup. Running
-  `bash setup.sh` yourself still configures the agents on PATH.
+  file only its setup creates (`.claude/settings.local.json`) and otherwise sets up the shared generic target, so a
+  Codex, OpenCode or Antigravity install no longer gets Claude Code's setup; a Codex install's hooks are rendered by
+  the update itself. That guess, and the "nothing on PATH, so every agent" fallback of a plain run, are never
+  recorded. Running `bash setup.sh` yourself still configures the agents on PATH.
 - **OpenCode users hear about new releases.** The OpenCode plugin now shows the once-per-version "a newer release is
   out" line, and a failed update's warning, as Claude Code and Codex do at session start; it stays in the session for
-  every turn.
+  every turn. It is asked once per chat session, so two turns at once cannot lose it.
 - **Antigravity and other agents check for updates.** They have no session hook, so their instructions now tell them
   to run `python tools/agent-harness.py update-check` at the start of a session (it asks GitHub at most once a day).
-- Shared preservation core pinned to 129dff7 (the OpenCode session notice).
+- Shared preservation core pinned to 6ad8c5a (the OpenCode session notice).
 
 ## v4.4.0 — 2026-12-03
 
