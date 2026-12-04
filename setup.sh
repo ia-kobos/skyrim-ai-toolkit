@@ -22,7 +22,7 @@ set -e
 # An unknown option or --agent value is a usage error (exit 2) and nothing is touched.
 usage() {
     echo "usage: bash setup.sh [--agent claude|codex|all|auto|generic|opencode] [--lock] [--save-lock|--no-save-lock]"
-    echo "  --agent auto    the default: every agent found on PATH (claude, codex); all of them when none is found"
+    echo "  --agent auto    the default: every agent found on PATH (claude, codex, opencode); all of them when none is found"
     echo "  --agent claude  configure Claude Code only"
     echo "  --agent codex   configure Codex only (Windows only)"
     echo "  --agent generic configure the neutral instructions/runtime; host interception must be supplied"

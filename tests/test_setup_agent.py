@@ -869,5 +869,5 @@ def test_an_update_off_windows_leaves_a_recorded_codex_out_and_succeeds(game_dir
     (game_dir / RECORD).parent.mkdir(parents=True, exist_ok=True)
     (game_dir / RECORD).write_text("codex\n")
     r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
-    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]          # red if the exit-3 refusal fires
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]          # red if a recorded codex is kept off Windows
     assert "-> configuring: none (Codex is Windows-only) (toolkit update)" in r.stdout, r.stdout[:900]

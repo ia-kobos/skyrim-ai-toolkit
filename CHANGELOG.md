@@ -5,8 +5,8 @@
 - **A toolkit update keeps the agents you set up.** After an update, setup used to configure whichever agents it found
   on the updating shell's PATH, and every agent when it found none: an install for Antigravity or another generic
   agent gained Claude Code, Codex and OpenCode, and a Claude Code install updated from a shell with OpenCode on PATH
-  gained it too. Setup now records the agents it set up (`.modding-agent-harness/setup-agents`, added to by each run),
-  and an update sets up exactly those. For an install set up by 4.4.0 or older, the update reads Claude Code from the
+  gained it too. Setup now records the agents it was asked for or found on PATH (`.modding-agent-harness/setup-agents`,
+  added to by each run), and an update sets up exactly those. For an install set up by 4.4.0 or older, the update reads Claude Code from the
   file only its setup creates (`.claude/settings.local.json`) and otherwise sets up the shared generic target, so a
   Codex, OpenCode or Antigravity install no longer gets Claude Code's setup; a Codex install's hooks are rendered by
   the update itself. That guess, and the "nothing on PATH, so every agent" fallback of a plain run, are never

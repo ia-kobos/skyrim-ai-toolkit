@@ -13333,3 +13333,8 @@ MUTATIONS.append(pytest.param(
     _SA + "test_an_update_does_not_fail_on_the_check_for_codex_named_alone",
     marks=pytest.mark.skipif(sys.platform != "win32", reason="Codex is configured on Windows only"),
     id="r441-update-skips-codex-check"))
+MUTATIONS.append(pytest.param(
+    "setup.sh", '            codex) [ -n "$CODEX_WIN" ] || continue; DO_CODEX=1 ;;', "            codex) DO_CODEX=1 ;;",
+    _SA + "test_an_update_off_windows_leaves_a_recorded_codex_out_and_succeeds",
+    marks=pytest.mark.skipif(sys.platform == "win32", reason="off Windows only: Codex is not supported there"),
+    id="r441-update-drops-codex-off-windows"))
