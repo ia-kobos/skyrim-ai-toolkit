@@ -14,4 +14,7 @@ trigger: always_on
   but has NOT been proven on a live Antigravity session, and what Antigravity does when a hook fails or times out
   is undocumented. Until the live canaries in `ADAPTING.md` section 7 pass, do not rely on it: ask the user before
   any change to the game folder, as if no guard ran.
+- No hook tells you when a newer toolkit release is out. At the start of a session run
+  `python tools/agent-harness.py update-check` (it asks GitHub at most once a day); if it says `update_available`,
+  tell the user once and offer the update (skill `toolkit-update`, in `.agents/skills/`).
 - Details: `docs/antigravity.md`.

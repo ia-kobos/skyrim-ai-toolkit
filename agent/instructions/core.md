@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this Skyrim install. Agent-specific not
 
 A modded Skyrim installation. Adapt paths and version-specific notes to your Skyrim version: SE, AE, VR, or LE. VR-specific behavior is flagged throughout — never assume SSE behavior equals VR behavior.
 
-`setup.sh` detects your mod manager and fills in the Key Paths below accordingly. **If it detected Mod Organizer 2, read the MO2 note in Key Paths before reading or writing any mod file** — MO2 has no real `Data/` folder, so the obvious path is the wrong one. See "Mod Manager Layout" in `KNOWLEDGEBASE.md`.
+`setup.sh` fills in the Key Paths below for your mod manager. **If it detected Mod Organizer 2, read the MO2 note in Key Paths before reading or writing any mod file** — MO2 has no real `Data/` folder, so the obvious path is the wrong one. See "Mod Manager Layout" in `KNOWLEDGEBASE.md`.
 
 ## Key Paths
 
@@ -56,6 +56,7 @@ any agent can read one directly. Read the skill BEFORE the work:
 | edit an ESP with Spriggit, or compile Papyrus | skill `skyrim-context` |
 | touch a mesh (`.nif`) | skill `skyrim-nif` |
 | update or add a mod | skill `mod-update-check` |
+| update this toolkit (no session hooks? run `python tools/agent-harness.py update-check` per session) | skill `toolkit-update` |
 | publish a new version of your own mod | skill `mod-release-review` (handed over = shipped) |
 | work with archives, audio, MCM menus or saves | skills `skyrim-bsa`, `skyrim-audio`, `skyrim-mcm`, `skyrim-save` |
 | install or verify an optional tool, or set up the Nexus API key | `docs/installing-tools.md` |
@@ -181,7 +182,7 @@ verify every new field, pass `--PackageVersion` as `spriggit --version` prints i
 **Rule**: Any record your mod needs must live in the ESP you're building. Copy the record (SNDR, SPEL, MGEF, WEAP, etc.) into your own plugin rather than referencing another mod's.
 - **Hard master dependencies** (MAST records): acceptable when overriding or extending a specific mod's content.
 - **Soft `GetFormFromFile()` dependencies on other mods**: almost always avoidable. Copy the asset, create your own record.
-- **Even vanilla records can be overridden by other plugins.** `Skyrim.esm` is always loaded, but any plugin later in the load order may change a vanilla record your mod references, silently changing your mod's behaviour. Copy any vanilla record whose specific behaviour your mod relies on (a magic effect's archetype, a sound descriptor, a spell) into your own plugin and reference your copy. Bare vanilla FormID references are fine only for markers/anchors (e.g. `XMarker`) and keywords used purely for matching.
+- **Even vanilla records can be overridden by other plugins.** Any later plugin may change a vanilla record your mod references, silently changing its behaviour. Copy any vanilla record whose specific behaviour your mod relies on (a magic effect's archetype, a sound descriptor, a spell) into your own plugin and reference your copy. Bare vanilla FormID references are fine only for markers/anchors (e.g. `XMarker`) and keywords used purely for matching.
 
 ## Safety Rules
 
@@ -313,7 +314,7 @@ The confidence scale (95-100% verified, 80-94% strong, 60-79% research more, < 6
 
 **Before implementing any mechanic — even a novel one — identify how vanilla Skyrim handles the closest equivalent and model the solution on that pattern.**
 
-Approaches disconnected from how the engine actually works lead to silent failures: Concentration stagger locks, script-cast stagger spells with no visible animation, ValueModifier Touch spells cast from static markers that don't deliver damage. The vanilla game is proof-of-concept. If vanilla doesn't do it that way, ask *why* before choosing your approach.
+Approaches disconnected from how the engine works fail silently: Concentration stagger locks, script-cast stagger spells with no visible animation, ValueModifier Touch spells cast from static markers that don't deliver damage. The vanilla game is proof-of-concept. If vanilla doesn't do it that way, ask *why* before choosing your approach.
 
 **Practical process:**
 1. Identify the vanilla analogue (e.g. "bleed on weapon swing" → Bleeding Strikes / Bladesman perk)
@@ -329,7 +330,7 @@ Worked examples: `KNOWLEDGEBASE.md`, *Stagger & Bleed — Vanilla Alignment*.
 
 **Before writing any Papyrus workaround, ask: "How does the game already handle this?"**
 
-"Simple" in Skyrim modding means simple from the engine's perspective — not simple as code. A 3-line Papyrus hack that polls state every tick is NOT simpler than a 1-line `AddPerk()` call, because the perk is what the engine natively understands. Script-based polling fights the engine; native mechanisms work with it.
+"Simple" in Skyrim modding means simple from the engine's perspective — not simple as code. A Papyrus hack polling state every tick is NOT simpler than one `AddPerk()` call, which the engine natively understands. Script-based polling fights the engine; native mechanisms work with it.
 
 **Rule:** Use the engine's own systems first. Papyrus is a supplement, not a replacement.
 
