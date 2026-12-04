@@ -434,7 +434,8 @@ class Selection(DoneTest):
              patch.object(ha.tempfile, "gettempdir", return_value=str(system_temp)), \
              patch.object(ha.tempfile, "TemporaryDirectory", wraps=tempfile.TemporaryDirectory) as probe:
             ha.reads_recorded(task, {})
-        probe.assert_called_once_with(dir=task)
+        # A dot name: a probe a failed cleanup leaves behind must not look like a task folder (4.4.0 review N4).
+        probe.assert_called_once_with(dir=task, prefix=".housekeep-read-probe-")
         self.assertEqual(list(task.iterdir()), [])
 
     reads = True          # the probe's answer, pinned: CI runners may not record last-access times

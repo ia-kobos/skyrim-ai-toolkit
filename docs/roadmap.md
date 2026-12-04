@@ -9,7 +9,7 @@ The [4.3.2 GitHub release](https://github.com/WingedGuardian/skyrim-ai-assistant
 | Work | Acceptance |
 | --- | --- |
 | ZIP provenance | GitHub attests the verified installer ZIP to the release workflow, tag and source commit. The updater reports what it verified and refuses a failed attestation when required. |
-| Pre-push work | Keep the small gate for branch pushes. Reuse complete GitHub qualification for a single new release tag on its exact public commit. Measure RAM in Skyrim, the shared core, and X4. Preserve machine reserve and X4 identifier scans. |
+| Pre-push work | Not in 4.4.0; carried to the next release. Keep the small gate for branch pushes. Reuse complete GitHub qualification for a single new release tag on its exact public commit. Measure RAM in Skyrim, the shared core, and X4. Preserve machine reserve and X4 identifier scans. |
 | Housekeep | Preflight archive restore outputs, probe reads on the actual local volume, reconcile share and retirement-marker behavior, and carry an overall deadline and explicit outcome through recycling. Check the older deadline branch against current code. Verify shared helper hashes with X4 at pinned refs. |
 | Guard and package | Use the same path rules for explicit moves and readable PowerShell splats. Keep the protected-root refusal when an unreadable splat leaves the source uncertain. Exercise clean and upgraded packages, local settings, rendered agent hosts, ledger checks, Windows reparse points where applicable, and visibility of required skips. |
 | Skyrim VR recovery | Rehearse offline, then verify the existing run and restoration workflow in one separately approved Skyrim VR run. Record readiness, logs, crash and process outcomes, and save, configuration and SkyrimNet database verification. |

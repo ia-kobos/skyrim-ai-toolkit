@@ -42,7 +42,12 @@ release's version and the commit its tag points at. Then it compares the release
 (`ok: false`, exit 2) is final: report the `error` and stop; never work around it (no manual download, no copying
 over the install, no plain `upgrade-*` commands, which skip the health check and the rollback).
 
-The JSON gives `review` (the text to show), `bundle`, `review_sha256` and `requires_guard_accept`. The review ends
+The JSON gives `review` (the text to show), `bundle`, `review_sha256`, `requires_guard_accept` and `provenance`.
+Always tell the user what `provenance` says was verified. From 4.4.0 a release is also checked against its GitHub
+attestation (proof it was built by this repository's release workflow from the tagged commit). That check needs the
+GitHub CLI `gh`, installed and signed in. When `provenance` says gh is unavailable, not signed in or too old, the
+update went ahead on the SHA-256 and `BUILD-INFO` only: say so in one line and name the fix (install `gh`, run
+`gh auth login`, or update `gh`). A failed attestation is a refusal like any other. The review ends
 with a `next:` block naming the choices file and the exact `update-apply` arguments.
 
 ## 3. Show the user, then ask
