@@ -13,7 +13,7 @@
   its archive is intact and the obsolete declaration was withdrawn.
 - The PowerShell guard uses its verified source and destination for a fully readable incoming move. An unreadable
   splat still receives the protected-root check.
-- Shared preservation core pinned to f0944ab. The pin includes the recycle batch deadline, guarded-update review
+- Shared preservation core pinned to 1cb1ca2. The pin includes the recycle batch deadline, guarded-update review
   provenance and candidate filtering, and Unicode launcher fixes, including a Windows language whose code page
   line ends in a period.
 

@@ -1,7 +1,7 @@
 {
   "v": 1,
   "project": "modding-agent-harness",
-  "revision": "f0944ab66b5d0fdfc26bf12748eefd52d45f2917",
+  "revision": "1cb1ca24a84778080e738f7f0ada776688b0ace8",
   "api_version": 1,
   "files": {
     "tools/modding_harness/LICENSE": "07a5c5e4aac6c4eda67565a716c8f4967dc318abe03098e5dee6a8fa7672d619",
@@ -18,7 +18,7 @@
     "tools/modding_harness/guarded_update.py": "3d0f259368f8731c9f6ae543f73b34c6a77c35225b5f39ab5d275acc270228d5",
     "tools/modding_harness/housekeep_budget.py": "cbd61de4843b7445b4e270ba191fd9317c487bd15535973a89b706e1c28e1792",
     "tools/modding_harness/installation.py": "14ae1929930150daf7b5743d2e32e5c74c19f2f4c523b7838a80091d078ffd07",
-    "tools/modding_harness/launcher.py": "6f04971ff85e687e7977633111e44b93aeedfca5a147faf7d2e877ab2f9de74c",
+    "tools/modding_harness/launcher.py": "fc6914d02e1b15c79814ba5afc6a1cbbde437ac89570e8bfa1775cd40638fe89",
     "tools/modding_harness/ledger.py": "0d1ff04dd6159913e88e9179d4002ca923699c8a103a9966eab17934b478055a",
     "tools/modding_harness/locking.py": "42c8d3322567e6225cf74429aeb0b8b5361edf92986f3e488a8fb2433f9e476a",
     "tools/modding_harness/opencode_plugin.mjs": "2f357a3e064bdded7d9e2612c7c8648da6fcf3113cff2f8611cd40c1ff3f80f4",
@@ -26,7 +26,7 @@
     "tools/modding_harness/preferences.py": "e5efda32f1192a8a0975b17447d275ea509eca7cab7d69d15a83e4b531b9d158",
     "tools/modding_harness/preservation.py": "9e7c183bd12924cf52c43c23b123c0b79f7142c10681fcb43ccc4b229201bdc5",
     "tools/modding_harness/profiles.py": "26768b10e3832815d6d86e726b1007ff147033753a5e00a12bd0d461c4a925a2",
-    "tools/modding_harness/release.py": "72349c99021e2364a48b2c202076e3e94d0a3dd75ff074a9f203408174ec1772",
+    "tools/modding_harness/release.py": "bbb99f2d7584b959fe5d402cd7b3c0dd960e788e4ab725542f777e465e2a968a",
     "tools/modding_harness/save_lock.py": "ee5ebd592f6a6aa43e39d3f4b258ad49bf40312a949e2a20109e8cb670461fc9",
     "tools/modding_harness/sentinel.py": "40e00c9487e984ec4f0ca1f7fa72bf74a6490bda79bd0f1d0c7af83fb66fb9a1",
     "tools/modding_harness/telemetry.py": "fdfd78ad65dd681fe311bf35b459d6969f032edf6b7bde177ec3b76d2e396f40",

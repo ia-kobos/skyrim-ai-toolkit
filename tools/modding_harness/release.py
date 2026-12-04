@@ -343,29 +343,37 @@ def _attestation(path, profile, version, tag, commit):
         raise ValueError(f"could not verify the release attestation ({type(exc).__name__})") from exc
     if checked.returncode == 0:
         return "digest, build info and GitHub attestation"
-    detail = _last_line(checked.stderr)
-    # gh that cannot check is not gh that checked and failed. Exit 4 is gh's "not signed in" (MEASURED 2026-12-03,
-    # gh 2.102 with no credentials: "To get started with GitHub CLI, please run: gh auth login", exit 4), and an older
-    # gh rejects a flag it lacks. Both are treated like a missing gh: the update proceeds on digest and build info and
-    # says so. Every other failure is a verification that ran and failed, which refuses.
+    lines = _stderr_lines(checked.stderr)
+    first = lines[0] if lines else ""
+    detail = next((line for line in lines if line.lower().startswith("error")), first)
+    # gh that cannot check is not gh that checked and failed; both are treated like a missing gh (the update proceeds
+    # on digest and build info and says so). MEASURED 2026-12-03 on gh 2.102:
+    # - no credentials: exit 4, "To get started with GitHub CLI, please run:  gh auth login";
+    # - a flag gh lacks: exit 1, FIRST line "unknown flag: --x", then about 160 lines of usage text;
+    # - a command gh lacks (gh before `attestation`): exit 1, first line 'unknown command "x" for "gh"';
+    # - a verification that ran and failed: exit 1, "Error: ..." (e.g. HTTP 404 for no attestation).
+    # Only gh's own first-line parse errors for the exact flags and command used here count as "too old"; every
+    # other failure refuses.
     if checked.returncode == 4:
         return "digest and build info (gh not signed in; run `gh auth login` to check the GitHub attestation)"
-    if "unknown flag" in detail.lower():
-        return f"digest and build info (gh too old to check the GitHub attestation: {detail})"
+    if checked.returncode == 1 and _GH_TOO_OLD.match(first):
+        return f"digest and build info (gh too old to check the GitHub attestation: {first}; update gh)"
     raise ValueError("release attestation verification failed for the expected tag, commit and workflow"
                      + (f": {detail}" if detail else ""))
 
 
-def _last_line(raw):
-    """The last non-empty line of a child's stderr, printable and bounded, for a message."""
+_GH_TOO_OLD = re.compile(r'(?:unknown flag: --(?:repo|signer-workflow|source-ref|source-digest|deny-self-hosted-runners)'
+                         r'|unknown command "attestation" for "gh"|unknown command "verify" for "gh attestation")$')
+
+
+def _stderr_lines(raw):
+    """A child's stderr as non-empty lines, printable and bounded, for matching and messages."""
     if isinstance(raw, bytes):
-        text = raw.decode("utf-8", "replace")
+        text = raw[:65536].decode("utf-8", "replace")
     else:
-        text = raw if isinstance(raw, str) else ""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
-        return ""
-    return "".join(ch if ch.isprintable() else "?" for ch in lines[-1])[:200]
+        text = raw[:65536] if isinstance(raw, str) else ""
+    return ["".join(ch if ch.isprintable() else "?" for ch in line.strip())[:200]
+            for line in text.splitlines() if line.strip()]
 
 
 def fetch(root, profile, http=http_get, environ=None):

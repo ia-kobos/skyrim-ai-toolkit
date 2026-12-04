@@ -145,6 +145,7 @@ def _cmd(root, agents):
             # Some localized Windows end the line with a period ("Aktive Codepage: 850."), which chcp rejects
             # ("Parameter format not correct - 850.", MEASURED 2026-12-03); keep the number only.
             'set "_MAH_CODEPAGE=%_MAH_CODEPAGE:.=%"',
+            'if not defined _MAH_CODEPAGE exit /b 2',
             'set "_MAH_CODEPAGE=%_MAH_CODEPAGE: =%"',
             'if not defined _MAH_CODEPAGE exit /b 2',
             'chcp 65001 >nul || exit /b 2',
