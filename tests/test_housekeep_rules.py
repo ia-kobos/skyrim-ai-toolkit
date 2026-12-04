@@ -231,6 +231,20 @@ class DailyRunGovernance(Fixture):
         self.assertTrue((self.out / "task" / "build" / "a.obj").exists())
 
     def test_a_folder_zipped_as_the_deadline_passes_still_has_its_payload_recycled(self):
+        recycled, noted, res, victim = self._zip_past_the_deadline()
+        self.assertEqual([str(victim)], recycled)
+        self.assertEqual([], noted)
+        self.assertEqual(0, res["failed"])
+
+    def test_the_payload_grace_still_caps_recycling(self):
+        with patch.object(h, "ARCHIVE_PAYLOAD_GRACE_S", 0):
+            recycled, noted, res, victim = self._zip_past_the_deadline()
+        self.assertEqual([], recycled)
+        self.assertEqual(1, len(noted))
+        self.assertIn("deadline", next(iter(noted[0].values())))
+        self.assertTrue(victim.exists())
+
+    def _zip_past_the_deadline(self):
         victim = self.d / "slow-task" / "big.bin"
         victim.parent.mkdir()
         victim.write_bytes(b"x")
@@ -260,9 +274,7 @@ class DailyRunGovernance(Fixture):
                 patch.object(h, "archive_keeps", lambda *a, **k: []):
             res = h.apply({"actions": [act]}, cfg, recycler=lambda ps: (recycled.extend(ps), {p: None for p in ps})[1],
                           deadline=time.time() + 0.1, summary=True)
-        self.assertEqual([str(victim)], recycled)
-        self.assertEqual([], noted)
-        self.assertEqual(0, res["failed"])
+        return recycled, noted, res, victim
 
     def test_recycling_is_batched_not_one_shell_call_per_item(self):
         calls = []

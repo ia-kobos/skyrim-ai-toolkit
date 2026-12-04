@@ -1300,6 +1300,10 @@ def under_test_harness() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("HARNESS_FIXTURE_ROOT"))
 
 
+# How long past the run deadline the payload of an already-zipped folder may still be recycled.
+ARCHIVE_PAYLOAD_GRACE_S = 15 * 60
+
+
 def _recycle_batch(recycler, batch, deadline=None) -> dict:
     """A shell call that outlives its timeout is every item's failure to report, never a traceback."""
     if deadline is not None and time.monotonic() >= deadline:
@@ -1725,11 +1729,13 @@ def apply(plan_doc: dict, cfg, only=None, recycler=recycle, now: float | None = 
             archived = ready_archives
             victims = [str(v) for _, rec in archived for v in rec["victims"]]
             res = {}
-            # No deadline here: these folders are already zipped and verified on the NAS, and a payload left behind
-            # is never retried (the stub makes every later plan keep the folder as "already archived"). The deadline
-            # stops NEW actions; it must not strand the second half of one that finished (4.4.0 release review).
+            # These folders are already zipped and verified on the NAS, and a payload left behind is never retried
+            # (the stub makes every later plan keep the folder as "already archived"). So the run's deadline, which
+            # stops NEW actions, gets a grace period here instead of stranding the second half of a finished one; the
+            # grace still caps a stalled Shell (4.4.0 release review and its fix round).
+            payload_deadline = None if recycle_deadline is None else recycle_deadline + ARCHIVE_PAYLOAD_GRACE_S
             for i in range(0, len(victims), RECYCLE_BATCH):
-                res.update(_recycle_batch(recycler, victims[i:i + RECYCLE_BATCH], None))
+                res.update(_recycle_batch(recycler, victims[i:i + RECYCLE_BATCH], payload_deadline))
             for a, rec in archived:
                 left = {v: res.get(str(v), "no result reported") for v in rec["victims"]}
                 left = {str(v): e for v, e in left.items() if e}
