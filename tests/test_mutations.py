@@ -13298,3 +13298,20 @@ MUTATIONS += [pytest.param(path, anchor, replacement, test, id="cr-" + name)
      "tests/test_loot_advisor.py::test_python_bytecode_in_the_unpacked_copy_is_refused_and_none_is_written",
      "no-pycache"),
 ]]
+
+# 4.4.1: a toolkit update re-runs setup for the agents this install was set up for; OpenCode hears the session notice.
+_SA = "tests/test_setup_agent.py::"
+MUTATIONS += [pytest.param(path, anchor, replacement, test, id="r441-" + name)
+              for path, anchor, replacement, test, name in [
+    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then', "if false; then",
+     _SA + "test_an_update_sets_up_the_recorded_agents_not_the_ones_on_path", "update-uses-record"),
+    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then', 'if [ "$AGENT_ARG" = "auto" ]; then',
+     _SA + "test_a_plain_auto_run_still_follows_path_when_a_record_exists", "only-an-update-reads-it"),
+    ("setup.sh", '        UPDATE_AGENTS="$(filled_in_agents)"', '        UPDATE_AGENTS=""',
+     _SA + "test_an_install_set_up_before_the_record_is_read_from_the_files_setup_filled_in", "older-install-read"),
+    ("setup.sh", 'RECORD_AGENTS="$(recorded_agents)"\n', 'RECORD_AGENTS=""\n',
+     _SA + "test_every_run_records_the_agents_it_set_up_and_adds_to_the_record", "record-is-added-to"),
+    ("tools/skyguard/adapters/opencode.py", '        if event == "notice":', "        if False:",
+     "tests/test_opencode_portable.py::test_opencode_sessions_hear_the_toolkit_notice_on_every_turn", "opencode-notice"),
+]]
+

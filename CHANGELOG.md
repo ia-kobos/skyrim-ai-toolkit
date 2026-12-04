@@ -1,5 +1,20 @@
 # Changelog
 
+## v4.4.1 — 2026-12-04
+
+- **A toolkit update keeps the agents you set up.** After an update, setup used to configure whichever agents it found
+  on the updating shell's PATH, and every agent when it found none: an install for Antigravity or another generic
+  agent gained Claude Code, Codex and OpenCode, and a Claude Code install updated from a shell with OpenCode on PATH
+  gained it too. Setup now records the agents it set up (`.modding-agent-harness/setup-agents`, added to by each run),
+  and an update sets up exactly those. An install set up by 4.4.0 or older is read from the files setup filled in, so
+  the update to 4.4.1 already keeps its agents. Running `bash setup.sh` yourself still configures the agents on PATH.
+- **OpenCode users hear about new releases.** The OpenCode plugin now shows the once-per-version "a newer release is
+  out" line, and a failed update's warning, as Claude Code and Codex do at session start; it stays in the session for
+  every turn.
+- **Antigravity and other agents check for updates.** They have no session hook, so their instructions now tell them
+  to run `python tools/agent-harness.py update-check` at the start of a session (it asks GitHub at most once a day).
+- Shared preservation core pinned to 129dff7 (the OpenCode session notice).
+
 ## v4.4.0 — 2026-12-03
 
 - The release workflow attests the main toolkit ZIP. The updater checks the attestation for 4.4.0 and newer when
