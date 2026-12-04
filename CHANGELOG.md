@@ -16,7 +16,7 @@
   every turn. It is asked once per chat session, so two turns at once cannot lose it.
 - **Antigravity and other agents check for updates.** They have no session hook, so their instructions now tell them
   to run `python tools/agent-harness.py update-check` at the start of a session (it asks GitHub at most once a day).
-- Shared preservation core pinned to 6ad8c5a (the OpenCode session notice).
+- Shared preservation core pinned to cc0ad89 (the OpenCode session notice).
 
 ## v4.4.0 — 2026-12-03
 

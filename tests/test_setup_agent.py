@@ -828,3 +828,46 @@ def test_a_plain_run_that_finds_no_agent_does_not_record_everything(game_dir, tm
         "PATH": path_with(BIN), "FAKE_WHICH_MISSING": "claude codex opencode"})
     assert "-> configuring: all (--agent auto)" in r.stdout, r.stdout[:900]
     assert (game_dir / RECORD).read_text().split() == ["generic"]
+
+
+def test_a_plain_run_records_the_agents_it_found_not_the_all_it_widens_to(game_dir, tmp_path):
+    """Release review 4.4.1 (round 3): two agents found make auto configure "all"; the record holds the two."""
+    stubdir = stub_bin(tmp_path, claude="echo stub", opencode="echo stub")
+    r = run_setup(game_dir, shim_path=True, env_overrides={"PATH": path_with(stubdir, BIN), "FAKE_WHICH_MISSING": "codex"})
+    assert "-> configuring: all (--agent auto)" in r.stdout, r.stdout[:900]
+    assert (game_dir / RECORD).read_text().split() == ["claude", "opencode"]     # red if "all" is recorded
+
+
+def test_an_update_does_not_fail_on_the_check_for_opencode_named_alone(game_dir, tmp_path):
+    """`--agent opencode` with its plugin files missing exits 1 (it did nothing asked); inside an update the same
+    agent comes from the record, and a missing plugin must not fail -- and roll back -- the whole update."""
+    assert run_setup(game_dir, args=("--agent", "opencode")).returncode in (0, 1)
+    (game_dir / RECORD).write_text("opencode\n")
+    (game_dir / ".opencode/plugins/skyguard.js").unlink()
+    r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
+    assert "OpenCode V1 plugin files are missing" in r.stdout, r.stdout[-1500:]
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+
+
+@pytest.mark.skipif(not WIN, reason="Codex is configured on Windows only")
+def test_an_update_does_not_fail_on_the_check_for_codex_named_alone(game_dir, tmp_path):
+    """A Codex install whose hooks were rendered for another folder (moved or copied): `--agent codex` exits 1 there;
+    an update of that install must not."""
+    (game_dir / RECORD).parent.mkdir(parents=True, exist_ok=True)
+    (game_dir / RECORD).write_text("codex\n")
+    hooks = game_dir / ".codex" / "hooks.json"
+    hooks.write_text(hooks.read_text(encoding="utf-8").replace("{{CODEX_ROOT", "C:/Elsewhere/Skyrim{{"),
+                     encoding="utf-8", newline="\n")
+    r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
+    assert "-> configuring: codex (toolkit update)" in r.stdout, r.stdout[:900]
+    assert "--agent codex: Codex is NOT configured" not in r.stdout, r.stdout[-1500:]
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+
+
+@pytest.mark.skipif(WIN, reason="off Windows only: Codex is not supported there")
+def test_an_update_off_windows_leaves_a_recorded_codex_out_and_succeeds(game_dir, tmp_path):
+    (game_dir / RECORD).parent.mkdir(parents=True, exist_ok=True)
+    (game_dir / RECORD).write_text("codex\n")
+    r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]          # red if the exit-3 refusal fires
+    assert "-> configuring: none (Codex is Windows-only) (toolkit update)" in r.stdout, r.stdout[:900]

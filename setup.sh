@@ -145,20 +145,21 @@ if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
         UPDATE_AGENTS="$(legacy_agents)"
         UPDATE_AGENTS_FROM="read from an install set up before 4.4.1"
     fi
-    if [ -n "$UPDATE_AGENTS" ]; then
-        DO_CLAUDE="" DO_CODEX="" DO_PORTABLE="" DO_OPENCODE=""      # exactly this install's agents
-        for word in $UPDATE_AGENTS; do
-            case "$word" in
-                claude) DO_CLAUDE=1 ;;
-                codex) [ -n "$CODEX_WIN" ] && DO_CODEX=1 ;;
-                generic) DO_PORTABLE=1 ;;
-                opencode) DO_OPENCODE=1 ;;
-            esac
-        done
-        AGENT_SEL="$UPDATE_AGENTS"
-    else
-        UPDATE_AGENTS_FROM=""
-    fi
+    # (legacy_agents always names one, so an update always has a list.) Codex off Windows is left out: the record may
+    # come from a Windows shell of the same install, and Codex is not supported here.
+    DO_CLAUDE="" DO_CODEX="" DO_PORTABLE="" DO_OPENCODE=""      # exactly this install's agents
+    AGENT_SEL=""
+    for word in $UPDATE_AGENTS; do
+        case "$word" in
+            claude) DO_CLAUDE=1 ;;
+            codex) [ -n "$CODEX_WIN" ] || continue; DO_CODEX=1 ;;
+            generic) DO_PORTABLE=1 ;;
+            opencode) DO_OPENCODE=1 ;;
+            *) continue ;;
+        esac
+        AGENT_SEL="${AGENT_SEL:+$AGENT_SEL }$word"
+    done
+    AGENT_SEL="${AGENT_SEL:-none (Codex is Windows-only)}"
 fi
 if [ "$AGENT_SEL" = "codex" ] && [ -z "$CODEX_WIN" ] && [ -z "$UPDATE_AGENTS_FROM" ]; then
     echo "setup.sh: --agent codex: the toolkit's Codex support is Windows-only (Codex on Linux, macOS or WSL is" >&2
@@ -1561,10 +1562,10 @@ fi
 RECORD_AGENTS="$(recorded_agents)"
 # An update that guessed (an install set up before 4.4.1) adds nothing: the next update guesses the same way.
 THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"
-# The update's guess for an older install, and auto's "nothing found on PATH, so everything" fallback, are not
-# choices: recording them would bring back every agent at every later update.
+# The update's guess for an older install is not a choice, and a plain auto run records the agents it FOUND, never
+# the "all" it widens two found agents (or none) to: either would bring back agents at every later update.
 [ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""
-[ "$AGENT_ARG" = "auto" ] && [ -z "$AGENTS_FOUND" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN=""
+[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"
 for word in $THIS_RUN; do
     case " $RECORD_AGENTS " in *" $word "*) ;; *) RECORD_AGENTS="${RECORD_AGENTS:+$RECORD_AGENTS }$word" ;; esac
 done

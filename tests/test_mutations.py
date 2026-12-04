@@ -13314,11 +13314,22 @@ MUTATIONS += [pytest.param(path, anchor, replacement, test, id="r441-" + name)
      _SA + "test_an_older_generic_install_whose_claude_md_the_update_filled_in_is_not_claude", "claude-signal-survives-update"),
     ("setup.sh", '[ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""', "true",
      _SA + "test_an_install_set_up_before_the_record_is_read_from_what_no_update_rewrites", "guess-not-recorded"),
-    ("setup.sh", '[ "$AGENT_ARG" = "auto" ] && [ -z "$AGENTS_FOUND" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN=""', "true",
+    ("setup.sh", '[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"', "true",
      _SA + "test_a_plain_run_that_finds_no_agent_does_not_record_everything", "fallback-not-recorded"),
+    ("setup.sh", '[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"',
+     '[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && [ -z "$AGENTS_FOUND" ] && THIS_RUN=""',
+     _SA + "test_a_plain_run_records_the_agents_it_found_not_the_all_it_widens_to", "found-not-widened"),
+    ("setup.sh", 'if [ "$AGENT_SEL" = "opencode" ] && [ -z "$UPDATE_AGENTS_FROM" ]; then SETUP_RC=1; fi',
+     'if [ "$AGENT_SEL" = "opencode" ]; then SETUP_RC=1; fi',
+     _SA + "test_an_update_does_not_fail_on_the_check_for_opencode_named_alone", "update-skips-opencode-check"),
     ("setup.sh", 'RECORD_AGENTS="$(recorded_agents)"\n', 'RECORD_AGENTS=""\n',
      _SA + "test_every_run_records_the_agents_it_set_up_and_adds_to_the_record", "record-is-added-to"),
     ("tools/skyguard/adapters/opencode.py", '        if event == "notice":', "        if False:",
      "tests/test_opencode_portable.py::test_opencode_sessions_hear_the_toolkit_notice_on_every_turn", "opencode-notice"),
 ]]
-
+MUTATIONS.append(pytest.param(
+    "setup.sh", 'if [ "$AGENT_SEL" = "codex" ] && [ -z "$UPDATE_AGENTS_FROM" ] && { [ "$CODEX_STATE" != "configured" ]',
+    'if [ "$AGENT_SEL" = "codex" ] && { [ "$CODEX_STATE" != "configured" ]',
+    _SA + "test_an_update_does_not_fail_on_the_check_for_codex_named_alone",
+    marks=pytest.mark.skipif(sys.platform != "win32", reason="Codex is configured on Windows only"),
+    id="r441-update-skips-codex-check"))

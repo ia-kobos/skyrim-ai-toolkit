@@ -450,7 +450,9 @@ return async ({ directory, client }) => {
         if (session && !sessionNotes.has(session) && existsSync(adapter)) {
           // Its own adapter event: an adapter without it answers inert or fails, and a failed ask adds nothing. A
           // missing notice must never cost the banner, nor repeat the preferences the "session" event gives.
-          sessionNotes.set(session, ask("notice", { tool: "notice" }, {}).then(
+          // Started inside the chain: ask throws BEFORE it has a promise when no Python can be found or the budget is
+          // spent, and that must land in the "" below too, never throw out of this hook on every turn.
+          sessionNotes.set(session, Promise.resolve().then(() => ask("notice", { tool: "notice" }, {})).then(
             (verdict) => verdict.decision === "advise" && !verdict.inert && typeof verdict.context === "string" ? verdict.context : "",
             () => ""))
         }
