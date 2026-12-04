@@ -336,14 +336,36 @@ def _attestation(path, profile, version, tag, commit):
             [gh, "attestation", "verify", str(path), "--repo", profile.repo,
              "--signer-workflow", f"{profile.repo}/{profile.attest_workflow}",
              "--source-ref", f"refs/tags/{tag}", "--source-digest", commit, "--deny-self-hosted-runners"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             timeout=TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"could not verify the release attestation ({type(exc).__name__})") from exc
-    if checked.returncode != 0:
-        raise ValueError("release attestation verification failed for the expected tag, commit and workflow")
-    return "digest, build info and GitHub attestation"
+    if checked.returncode == 0:
+        return "digest, build info and GitHub attestation"
+    detail = _last_line(checked.stderr)
+    # gh that cannot check is not gh that checked and failed. Exit 4 is gh's "not signed in" (MEASURED 2026-12-03,
+    # gh 2.102 with no credentials: "To get started with GitHub CLI, please run: gh auth login", exit 4), and an older
+    # gh rejects a flag it lacks. Both are treated like a missing gh: the update proceeds on digest and build info and
+    # says so. Every other failure is a verification that ran and failed, which refuses.
+    if checked.returncode == 4:
+        return "digest and build info (gh not signed in; run `gh auth login` to check the GitHub attestation)"
+    if "unknown flag" in detail.lower():
+        return f"digest and build info (gh too old to check the GitHub attestation: {detail})"
+    raise ValueError("release attestation verification failed for the expected tag, commit and workflow"
+                     + (f": {detail}" if detail else ""))
+
+
+def _last_line(raw):
+    """The last non-empty line of a child's stderr, printable and bounded, for a message."""
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", "replace")
+    else:
+        text = raw if isinstance(raw, str) else ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    return "".join(ch if ch.isprintable() else "?" for ch in lines[-1])[:200]
 
 
 def fetch(root, profile, http=http_get, environ=None):

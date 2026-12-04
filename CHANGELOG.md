@@ -3,15 +3,19 @@
 ## v4.4.0 — 2026-12-03
 
 - The release workflow attests the main toolkit ZIP. The updater checks the attestation for 4.4.0 and newer when
-  GitHub CLI is available and reports which verification ran before staging an upgrade.
+  GitHub CLI is installed and signed in, and reports which verification ran before staging an upgrade. A missing,
+  signed-out or too-old `gh` is reported and the update proceeds on the SHA-256 and build info; a failed attestation
+  refuses and names gh's error. The update skill tells the user which check ran and how to get the full one.
 - Housekeep checks archive restore destinations before extraction, uses a read-tracking probe on the task's local
-  volume, and distinguishes attempted recycling from items left unattempted at the batch deadline.
+  volume, and distinguishes attempted recycling from items left unattempted at the batch deadline. A folder zipped
+  as the deadline passes still has its local copy recycled.
 - Housekeep can set an interrupted retirement marker aside through the existing prune plan after verifying that
   its archive is intact and the obsolete declaration was withdrawn.
 - The PowerShell guard uses its verified source and destination for a fully readable incoming move. An unreadable
   splat still receives the protected-root check.
-- Shared preservation core pinned to 08fd453. The pin includes the recycle batch deadline, guarded-update review
-  provenance and candidate filtering, and Unicode launcher fixes.
+- Shared preservation core pinned to f0944ab. The pin includes the recycle batch deadline, guarded-update review
+  provenance and candidate filtering, and Unicode launcher fixes, including a Windows language whose code page
+  line ends in a period.
 
 ## v4.3.2 — 2026-12-02
 
