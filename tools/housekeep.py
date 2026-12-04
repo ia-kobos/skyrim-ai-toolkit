@@ -1725,8 +1725,11 @@ def apply(plan_doc: dict, cfg, only=None, recycler=recycle, now: float | None = 
             archived = ready_archives
             victims = [str(v) for _, rec in archived for v in rec["victims"]]
             res = {}
+            # No deadline here: these folders are already zipped and verified on the NAS, and a payload left behind
+            # is never retried (the stub makes every later plan keep the folder as "already archived"). The deadline
+            # stops NEW actions; it must not strand the second half of one that finished (4.4.0 release review).
             for i in range(0, len(victims), RECYCLE_BATCH):
-                res.update(_recycle_batch(recycler, victims[i:i + RECYCLE_BATCH], recycle_deadline))
+                res.update(_recycle_batch(recycler, victims[i:i + RECYCLE_BATCH], None))
             for a, rec in archived:
                 left = {v: res.get(str(v), "no result reported") for v in rec["victims"]}
                 left = {str(v): e for v, e in left.items() if e}

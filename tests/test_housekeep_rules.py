@@ -230,6 +230,40 @@ class DailyRunGovernance(Fixture):
         self.assertEqual(len(doc["actions"]), res["deferred"])
         self.assertTrue((self.out / "task" / "build" / "a.obj").exists())
 
+    def test_a_folder_zipped_as_the_deadline_passes_still_has_its_payload_recycled(self):
+        victim = self.d / "slow-task" / "big.bin"
+        victim.parent.mkdir()
+        victim.write_bytes(b"x")
+        noted, recycled = [], []
+
+        class FakeArchive:
+            class ArchiveError(Exception):
+                pass
+
+            @staticmethod
+            def archive_folder(path, nas, recycler, extra):
+                time.sleep(0.3)                     # the zip outlives the deadline
+                return {"victims": [victim], "zip": "z.zip"}
+
+            @staticmethod
+            def verify_source(path, rec):
+                return None
+
+            @staticmethod
+            def note_leftovers(path, left):
+                noted.append(left)
+
+        act = {"class": "archive", "path": str(victim.parent), "nas": str(self.d / "nas"), "bytes": 1, "hash": "",
+               "task": "slow-task"}
+        cfg = dict(self.cfg, approved_sha256=h.cleanup_code_sha256())
+        with patch.object(h, "_archive_module", lambda: FakeArchive), patch.object(h, "check", lambda *a, **k: ""), \
+                patch.object(h, "archive_keeps", lambda *a, **k: []):
+            res = h.apply({"actions": [act]}, cfg, recycler=lambda ps: (recycled.extend(ps), {p: None for p in ps})[1],
+                          deadline=time.time() + 0.1, summary=True)
+        self.assertEqual([str(victim)], recycled)
+        self.assertEqual([], noted)
+        self.assertEqual(0, res["failed"])
+
     def test_recycling_is_batched_not_one_shell_call_per_item(self):
         calls = []
         acts = [{"class": "build", "path": str(self.d / "f{}.obj".format(i)), "bytes": 1, "hash": "", "task": ""}
