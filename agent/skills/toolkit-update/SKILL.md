@@ -6,8 +6,8 @@ description: Update THIS toolkit to its newest GitHub release, when the session 
 # Updating the toolkit from GitHub
 
 People find the toolkit on Nexus and download it there once. **Every later update comes from the toolkit's GitHub
-releases, done by you.** In Claude Code, Codex and OpenCode the session start says, once per version, when a newer
-release is out; any other agent (Antigravity, a generic agent) runs `python tools/agent-harness.py update-check`
+releases, done by you.** An agent with a session hook is told at session start, once per version, when a newer
+release is out; an agent without one (Antigravity, a generic agent) runs `python tools/agent-harness.py update-check`
 once at the start of a session instead. Nothing is installed until the user says yes; after applying, setup runs for
 the agents this install was set up for (never others) and the guards are checked, and a failure rolls the update
 back.

@@ -117,9 +117,12 @@ esac
 # Every run records the agents it set up (AGENTS_RECORD, below, added to what an earlier run recorded). A guarded update
 # runs `--agent auto`; that used to configure whatever was on the updating shell's PATH, and EVERY agent when none was
 # (an Antigravity or other generic install gained Claude Code, Codex and OpenCode). Inside an update, auto now means the
-# recorded agents. An install set up before the record existed (4.4.0 and older) is read from what setup filled in:
-# CLAUDE.md -> Claude Code, .codex/hooks.json -> Codex, AGENTS.md alone -> the neutral target (generic and OpenCode
-# set up the same files). Nothing recorded or filled in: PATH, as before.
+# recorded agents. An install set up before the record existed (4.4.0 and older) is read from what no update rewrites:
+# the update renders CLAUDE.md, AGENTS.md and (Windows) .codex/hooks.json for every install BEFORE setup runs, so those
+# say nothing. Claude Code: .claude/settings.local.json, which only a Claude Code setup creates and no update replaces.
+# Codex: its rendered hooks.json (Windows; the update renders it anyway, so this setup adds nothing the update did not).
+# Neither: the neutral target (generic and OpenCode set up the same files). Such a guess is used for this update only
+# and never recorded: the record holds only agents a setup was asked for. Nothing found at all: PATH, as before.
 AGENTS_RECORD="$GAME_DIR/.modding-agent-harness/setup-agents"
 recorded_agents() {
     local word out=""
@@ -131,13 +134,13 @@ recorded_agents() {
     done
     printf '%s' "$out"
 }
-filled_in_agents() {
-    local out="" placeholders='{{GAME_ROOT}}\|{{CONFIG_DIR}}\|{{LOADORDER_DIR}}\|{{SKYRIM_FOLDER}}\|{{MOD_MANAGER_PATHS}}'
-    if [ -f "$GAME_DIR/CLAUDE.md" ] && ! grep -q "$placeholders" "$GAME_DIR/CLAUDE.md"; then out="claude"; fi
+legacy_agents() {
+    local out=""
+    if [ -f "$GAME_DIR/.claude/settings.local.json" ]; then out="claude"; fi
     if [ -n "$CODEX_WIN" ] && [ -f "$GAME_DIR/.codex/hooks.json" ] && ! grep -q '{{CODEX_ROOT' "$GAME_DIR/.codex/hooks.json"; then
         out="${out:+$out }codex"
-    elif [ -f "$GAME_DIR/AGENTS.md" ] && ! grep -q "$placeholders" "$GAME_DIR/AGENTS.md"; then
-        out="${out:+$out }generic"
+    elif [ -z "$out" ] && [ -f "$GAME_DIR/AGENTS.md" ]; then
+        out="generic"
     fi
     printf '%s' "$out"
 }
@@ -146,11 +149,11 @@ if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
     UPDATE_AGENTS="$(recorded_agents)"
     UPDATE_AGENTS_FROM="recorded by setup"
     if [ -z "$UPDATE_AGENTS" ]; then
-        UPDATE_AGENTS="$(filled_in_agents)"
-        UPDATE_AGENTS_FROM="the files an earlier setup filled in"
+        UPDATE_AGENTS="$(legacy_agents)"
+        UPDATE_AGENTS_FROM="read from an install set up before 4.4.1"
     fi
     if [ -n "$UPDATE_AGENTS" ]; then
-        DO_CLAUDE=""; DO_CODEX=""; DO_PORTABLE=""; DO_OPENCODE=""
+        DO_CLAUDE="" DO_CODEX="" DO_PORTABLE="" DO_OPENCODE=""      # exactly this install's agents
         for word in $UPDATE_AGENTS; do
             case "$word" in
                 claude) DO_CLAUDE=1 ;;
@@ -1563,7 +1566,10 @@ fi
 # --- Record the agents this run set up, added to what earlier runs recorded (a toolkit update re-runs setup for exactly
 # these; see AGENTS_RECORD above). Best effort: a record that cannot be written leaves an update to read the files.
 RECORD_AGENTS="$(recorded_agents)"
-for word in ${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}; do
+# An update that guessed (an install set up before 4.4.1) adds nothing: the next update guesses the same way.
+THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"
+[ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""
+for word in $THIS_RUN; do
     case " $RECORD_AGENTS " in *" $word "*) ;; *) RECORD_AGENTS="${RECORD_AGENTS:+$RECORD_AGENTS }$word" ;; esac
 done
 if [ -n "$RECORD_AGENTS" ]; then

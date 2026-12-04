@@ -781,14 +781,30 @@ def test_a_generic_install_stays_generic_through_an_update_with_no_agent_on_path
     assert configured(game_dir, "AGENTS.md") and not configured(game_dir, "CLAUDE.md")   # red: none found gave "all"
 
 
-def test_an_install_set_up_before_the_record_is_read_from_the_files_setup_filled_in(game_dir, tmp_path):
+def test_an_install_set_up_before_the_record_is_read_from_what_no_update_rewrites(game_dir, tmp_path):
     assert run_setup(game_dir, args=("--agent", "claude")).returncode == 0
     (game_dir / RECORD).unlink()                                  # 4.4.0 and older wrote no record
     r = update_rerun(game_dir, tmp_path, stubs=("opencode",), hide="claude codex")
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
-    assert "the files an earlier setup filled in -> configuring: claude (toolkit update)" in r.stdout, r.stdout[:900]
+    assert "read from an install set up before 4.4.1 -> configuring: claude (toolkit update)" in r.stdout, r.stdout[:900]
     assert configured(game_dir, "CLAUDE.md") and not configured(game_dir, "AGENTS.md")
-    assert (game_dir / RECORD).read_text().split() == ["claude"]  # and the update writes the record for next time
+    assert not (game_dir / RECORD).exists()                       # a guess is never recorded
+
+
+def test_an_older_generic_install_whose_claude_md_the_update_filled_in_is_not_claude(game_dir, tmp_path):
+    """MEASURED 2026-12-04 (real 4.3.2 -> 4.4.0 updates): the update renders CLAUDE.md, AGENTS.md and the Codex hooks
+    for every install before setup runs, so a filled-in CLAUDE.md does not mean Claude Code was set up."""
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    (game_dir / RECORD).unlink()
+    claude_md = game_dir / "CLAUDE.md"
+    text = claude_md.read_text(encoding="utf-8")
+    for mark in DOC_MARKS + ("{{SKYRIM_FOLDER}}",):
+        text = text.replace(mark, "C:/Games/Skyrim")
+    claude_md.write_text(text, encoding="utf-8", newline="\n")   # as the update's renderer leaves it
+    r = update_rerun(game_dir, tmp_path, hide="claude codex opencode")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "-> configuring: generic (toolkit update)" in r.stdout, r.stdout[:900]
+    assert not (game_dir / ".claude" / "settings.local.json").exists()   # red if Claude Code's setup ran
 
 
 def test_a_plain_auto_run_still_follows_path_when_a_record_exists(game_dir, tmp_path):
