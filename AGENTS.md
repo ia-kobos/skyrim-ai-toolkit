@@ -298,16 +298,9 @@ After every session, near-miss or surprise, ask whether a new guard rule, protec
 3. **Investigate before acting**: Check the knowledgebase, read relevant source files, and web-search for Skyrim/VR-specific quirks before committing to an approach. Skyrim has many built-in bugs and version-specific differences -- things frequently do NOT work as expected.
 4. **Target >= 90% confidence** before touching anything. If below 90%, document what's uncertain and what additional research would raise it.
 5. **Never assume Skyrim SE behavior = Skyrim VR behavior.** Always verify VR-specific differences.
+6. **Name the rollback path** if it breaks, and any guard-coverage gap the task reveals.
 
 The confidence scale (95-100% verified, 80-94% strong, 60-79% research more, < 60% do not proceed) is in `docs/safety-philosophy.md`.
-
-### Investigation checklist (before any change)
-- [ ] Consulted `KNOWLEDGEBASE.md` for known quirks
-- [ ] Read the actual source files involved
-- [ ] Checked if VR differs from SSE for this feature
-- [ ] Web-searched for known issues with this approach
-- [ ] Considered rollback path if the change breaks something
-- [ ] Evaluated whether this task reveals a gap in current guard coverage
 
 ---
 
@@ -356,6 +349,10 @@ Worked examples: `KNOWLEDGEBASE.md`, *Stagger & Bleed — Vanilla Alignment*.
 Every in-game test cycle costs the user real time. Burn your own tokens on verification so theirs aren't wasted on avoidable trial-and-error.
 
 ---
+
+## Reporting Toolkit Defects
+
+A verified defect in this toolkit (not a mod): offer to file it at https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit/issues. Search existing issues first; file only once the user agrees. Give repro, expected vs actual and the version; no secrets or private paths.
 
 ## Core Working Principle: Cognitive Co-Pilot, Not Order-Taker
 
