@@ -38,6 +38,8 @@ ENV_UNREADABLE = (
 
 
 _SAFE_PS = re.compile(r"[A-Za-z0-9_@%+=:,./\-]+\Z")
+# PowerShell ends a single-quoted string at the ASCII quote AND at U+2018-U+201B, so all four are doubled.
+_PS_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
 # Where a non-MCP tool carries shell text: `command` (Codex 0.160.0 normalises its shell to Bash {command}, MEASURED),
 # `cmd` (the unified-exec argument name, ASSUMED from the Codex schema), `chars` (write_stdin: keystrokes into a
 # running process, possibly a shell; whether Codex fires PreToolUse for it is UNMEASURED on 0.160.0).
@@ -48,11 +50,12 @@ _COMMAND_KEYS = ("command", "cmd", "chars", "script")
 def _quote(arg: str, shell: str) -> str:
     """One argv element as one shell word. Single quotes in both shells: bash closes and reopens around an
     embedded quote, PowerShell doubles it."""
-    if arg and (shlex.quote(arg) == arg if shell == "bash" else _SAFE_PS.match(arg)):
+    # A bare --% is PowerShell's stop-parsing token (the rest of the line goes on verbatim), so it is quoted.
+    if arg and (shlex.quote(arg) == arg if shell == "bash" else (_SAFE_PS.match(arg) and arg != "--%")):
         return arg
     if shell == "bash":
         return shlex.quote(arg)
-    return "'" + arg.replace("'", "''") + "'"
+    return "'" + _PS_QUOTES.sub(lambda m: m.group() * 2, arg) + "'"
 
 
 def _argv_text(cmd, shell: str):

@@ -382,6 +382,20 @@ def test_an_argv_list_is_quoted_so_one_element_stays_one_argument():
     assert ps == "echo 'a b;c' 'it''s'"
 
 
+def test_an_argv_stop_parsing_token_is_quoted_so_it_stays_a_word():
+    # A bare --% makes PowerShell pass the rest of the line on verbatim, so the text the guard judges would differ
+    # from what runs. Quoted, it is one ordinary argument.
+    ps = codex.to_request(_pre("Bash", {"command": ["cmd", "/c", "--%", "echo", "x"]}), "win32").command
+    assert ps == "cmd /c '--%' echo x"
+
+
+@pytest.mark.parametrize("q", ["‘", "’", "‚", "‛"])
+def test_an_argv_curly_single_quote_is_doubled_like_an_ascii_one(q):
+    # PowerShell closes a single-quoted string at any of these four, so each is escaped by doubling.
+    ps = codex.to_request(_pre("Bash", {"command": ["echo", "a" + q + "b"]}), "win32").command
+    assert ps == "echo 'a" + q + q + "b'"
+
+
 @pytest.mark.parametrize("cmd", [[], ["rm", 5], ["rm", None], [["rm"]], ["rm", {"a": 1}]])
 def test_an_argv_list_with_a_non_string_element_is_refused(cmd):
     assert codex.to_request(_pre("exec_command", {"command": cmd}), "win32").failure
