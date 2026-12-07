@@ -1,6 +1,6 @@
 # Changelog
 
-## v4.4.2 — unreleased
+## v4.4.2 — 2026-12-07
 
 - **Launch approval is written into the DevBench skill.** Before every game launch or restart on any runtime (VR, SE,
   AE) and in any mode, the agent asks for that specific launch and waits. One exception, a safe retry: an approved run
