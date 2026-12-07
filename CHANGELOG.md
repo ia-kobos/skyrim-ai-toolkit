@@ -1,5 +1,19 @@
 # Changelog
 
+## v4.4.2 — unreleased
+
+- **Launch approval is written into the DevBench skill.** Before every game launch or restart on any runtime (VR, SE,
+  AE) and in any mode, the agent asks for that specific launch and waits. One exception, a safe retry: an approved run
+  that failed fast with nothing left behind, whose cause is found and fixed, may be rerun once at once and reported
+  afterwards.
+- **Three general rules in every agent's instructions:** no visible helper console windows; tool updates are expected
+  (minimum versions, never exact version ceilings or downgrades); never open a running app's database, even read-only.
+- The agent offers to report a verified toolkit defect as a GitHub issue, and files it only once you agree.
+- Claude Code's prompt suggestions are off by default in the shipped project settings.
+- Codex: a command given as an argument list is quoted so PowerShell reads it as the same words: a bare `--%` and the
+  curly single quotes (U+2018 to U+201B) are now quoted or escaped. The guard already judged both correctly.
+- Shared preservation core pinned to 4c8faab (the same files as cc0ad89, now on the core's public master).
+
 ## v4.4.1 — 2026-12-04
 
 - **A toolkit update keeps the agents you set up.** After an update, setup used to configure whichever agents it found
