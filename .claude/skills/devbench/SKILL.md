@@ -44,7 +44,8 @@ offline tools (xelib, Spriggit, ReSaver, PyNifly).
 
 Before every game launch or restart you start, on any runtime (VR, SE, AE) and in any mode (normal, menu-only, headless, background, probe, smoke, E2E), ask approval for that specific launch and wait. Name the game, mode, desktop/focus impact and test profile/save; for each headless session ask which desktop, never reusing a prior choice. Approval of development, deployment, test plans or batches, resource exemptions, earlier launches and "continue" do not count; no launches inside test scripts. If work delays an approved launch, reconfirm just before it. Without approval, continue offline work.
 
-A retry needs fresh approval, with one exception, a **safe retry**: rerun an approved run at once and report afterwards when it failed fast with no collateral damage (nothing left running, saves verified unchanged, swapped files restored, claims released), its cause is found and fixed, due diligence shows the rerun is safe, and it is the same run (game, runtime, mode, desktop, profile/save). One retry per diagnosed cause; ask again if the cause or state is unclear or anything material changed.
+A retry needs fresh approval, with one exception, a **safe retry**: rerun an approved run at once and report afterwards when it failed fast with no collateral damage (nothing left running, saves verified unchanged, swapped files restored, claims released), its cause is found and fixed, due diligence shows the rerun is safe, and it is the same run (game, runtime, mode, desktop, profile/save). One retry per diagnosed cause, within the same session (its desktop choice stands for that retry only); ask
+again if the cause or state is unclear or anything material changed.
 
 **Headless Skyrim VR (no headset): `bash tools/vr-headless.sh run --desktop <choice> [--park]`.**
 **Before every session ask the user: this desktop (`current`) or a private background desktop
