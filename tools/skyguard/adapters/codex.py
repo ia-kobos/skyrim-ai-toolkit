@@ -38,8 +38,6 @@ ENV_UNREADABLE = (
 
 
 _SAFE_PS = re.compile(r"[A-Za-z0-9_@%+=:,./\-]+\Z")
-# PowerShell ends a single-quoted string at the ASCII quote AND at U+2018-U+201B, so all four are doubled.
-_PS_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
 # Where a non-MCP tool carries shell text: `command` (Codex 0.160.0 normalises its shell to Bash {command}, MEASURED),
 # `cmd` (the unified-exec argument name, ASSUMED from the Codex schema), `chars` (write_stdin: keystrokes into a
 # running process, possibly a shell; whether Codex fires PreToolUse for it is UNMEASURED on 0.160.0).
@@ -55,7 +53,10 @@ def _quote(arg: str, shell: str) -> str:
         return arg
     if shell == "bash":
         return shlex.quote(arg)
-    return "'" + _PS_QUOTES.sub(lambda m: m.group() * 2, arg) + "'"
+    # Only the ASCII quote is doubled. PowerShell also ends a single-quoted string at U+2018-U+201B, but the guard's
+    # tokenizer reads a doubled one as an ASCII quote, so doubling them made it judge a different path from the one
+    # that runs (4.4.2 review F1). Left single, such an argument breaks the command and the guard refuses it.
+    return "'" + arg.replace("'", "''") + "'"
 
 
 def _argv_text(cmd, shell: str):
