@@ -24,22 +24,22 @@ All under `tools/`:
 | Tool | Purpose | Usage |
 |------|---------|-------|
 | **Champollion** | Decompile Papyrus `.pex` → `.psc` | `tools/Champollion/Champollion.exe input.pex` |
-| **Caprica** | Compile Papyrus `.psc` → `.pex` | `tools/Caprica/Caprica.exe` from `Data/Scripts/Source` with a BARE filename and a second `-i` for the base-game sources: exact command in skill `skyrim-context` |
+| **Caprica** | Compile Papyrus `.psc` → `.pex` | `tools/Caprica/Caprica.exe`; exact command (bare filename, two `-i`) in skill `skyrim-context` |
 | **XEditLib.dll** | Programmatic ESP/ESM reading via FFI | Load with koffi in Node.js (skill `xelib`) |
 | **Spriggit** | ESP ↔ YAML/JSON conversion (.NET) | `spriggit serialize ...` |
 | **AutoMod CLI** | NIF meshes, BSA archives, audio, MCM, ESP one-liners | `bash tools/automod-cli.sh <module> <command> --json` |
 | **PyFFI** | NIF geometry edit — **NiTriShape (LE-format) ONLY** (any modern Python with setuptools) | PyFFI / PyNifly below; skill `skyrim-nif` |
 | **PyNifly** | NIF read/write incl. **BSTriShape (SSE)** + **animation/controller authoring** (Python, prebuilt DLL) | PyFFI / PyNifly below; skill `skyrim-nif` |
-| **ReSaver CLI** | Headless `.ess` save parse / query / cross-reference / clean | `bash tools/resaver-cli.sh <op> <save.ess>` — op list and rules: skill `skyrim-save` (write ops are dry-run unless `--apply`, always a NEW file). Needs JDK 17+ + ReSaver's jar (see `docs/installing-tools.md`). Opt-in native backend: `RESAVER_BACKEND=native`, never a fallback. |
+| **ReSaver CLI** | Headless `.ess` save parse / query / cross-reference / clean | `bash tools/resaver-cli.sh <op> <save.ess>`; ops, rules, backends: skill `skyrim-save` (writes are dry-run unless `--apply`, always a NEW file) |
 | **cosave-info** | READ-ONLY structural survey of an SKSE `.skse` co-save → JSON (which mods stashed co-save data + how much) | `bash tools/cosave-cli.sh <cosave.skse>` (Python 3; the cosave sits next to its `.ess`) |
-| **skyrim-winner** | **"Which plugin actually wins this record?"** Loads the FULL active load order and asks xEdit. No index, no cache -- xEdit is the authority. | `bash tools/skyrim-winner.sh <winner\|chain> <formid> [plugin]` · `... conflicts <plugin>` -- needs **xeditlib**; skill `triage-and-conflicts` |
-| **papyrus-triage** | Turns `Papyrus.N.log` into bucketed, attributed counts. Rows **sum to the entry count**; the not-shown row prints even at zero. | `python tools/papyrus-triage.py [logfile] [--top N] [--all]` -- bundled, Python 3, no install |
-| **crash-triage** | Reduces CrashLogger dumps (~5.5k lines each) to ranked signatures and labels the ones your knowledgebase already ruled on. | `python tools/crash-triage.py [dir\|file] [--frames N] [--all]` -- bundled, Python 3, no install |
-| **DevBench** | **LIVE in-game** inspect / console / Papyrus / scenario via a localhost REST+MCP server — only while the game is actually running | `bash tools/devbench-cli.sh <alive\|health\|ping\|state\|inspect\|exec\|call\|describe\|notify\|tool>` — skill `devbench` |
+| **skyrim-winner** | **"Which plugin actually wins this record?"** Loads the FULL active load order and asks xEdit. | `bash tools/skyrim-winner.sh <winner\|chain> <formid> [plugin]` · `... conflicts <plugin>` -- needs **xeditlib**; skill `triage-and-conflicts` |
+| **papyrus-triage** | Turns `Papyrus.N.log` into bucketed, attributed counts. Rows **sum to the entry count**; the not-shown row prints even at zero. | `python tools/papyrus-triage.py [logfile] [--top N] [--all]` |
+| **crash-triage** | Reduces CrashLogger dumps (~5.5k lines each) to ranked signatures and labels the ones your knowledgebase already ruled on. | `python tools/crash-triage.py [dir\|file] [--frames N] [--all]` |
+| **DevBench** | **LIVE in-game** inspect / console / Papyrus / scenario via a localhost REST+MCP server — only while the game is actually running | `bash tools/devbench-cli.sh <verb>`; skill `devbench` |
 
 - Use DevBench for live game work. Check the operation's pause requirements in skill `devbench` before asking the user to close a menu. Verify the result in-game.
 
-> **Note**: none of these are bundled. How to install and verify each one: `docs/installing-tools.md`.
+> **Note**: only papyrus-triage, crash-triage and cosave-info are bundled (Python 3). How to install and verify each one: `docs/installing-tools.md`.
 
 ## Where the rest lives
 
@@ -193,12 +193,11 @@ the rules are graded and only the first list refuses.
 
 ### DENIED -- refused outright, cannot proceed
 
-Each is judged on the **program that runs** and the file it targets, in Bash and PowerShell, not on words
-merely in a command (`grep -rn "rm -rf" <install>` is allowed). Relative paths, including literal interpreter-delete
-names, resolve against the reported working directory; names built at run time rely on the text fallback.
+Each is judged on the **program that runs** and its target, not on words in a command
+(`grep -rn "rm -rf" <install>` is allowed). How commands are parsed: `docs/safety-philosophy.md`.
 
 - **Deleting inside the game install, the config directory, or Mod Organizer's `mods/` / `overwrite/`**
-  (`rm`, `del`, `Remove-Item`, `find -delete`, `git clean`, `shutil.rmtree`, a Recycle-Bin delete, ...), or
+  (any delete, a Recycle-Bin delete included), or
   moving files out of them. Also refused: a delete whose target the guard cannot work out in a command
   naming a protected folder, and deleting everything in a folder it cannot place (`rm -rf *` after an
   unknown `cd`). Scratch folders (`/tmp`, temp, the scratchpad) are not protected.
@@ -210,8 +209,7 @@ names, resolve against the reported working directory; names built at run time r
 - **Moving or renaming the install, `Data`, the settings folder or `Saves`** away.
 - **Deleting Bethesda registry keys** (`reg delete` / `Remove-Item` on a Bethesda key or one of its parents).
 - **Writing a plugin or archive (`.esp .esm .esl .bsa .ba2`) as raw text, anywhere** -- through the edit
-  tools, and through the shell: `>` / `>>`, `tee`, `Set-Content`, `Out-File`, `sed -i`, `perl -i`, `dd of=`,
-  `[IO.File]::Write*`, downloaders, and a name written in `python -c` / `node -e` code. Use xelib, Spriggit
+  tools or any shell write, including `python -c` / `node -e` code. Use xelib, Spriggit
   or AutoMod. Copying a finished plugin onto `Data/` is **advised**, not refused. Not covered: a name
   built at runtime, a script run from a file (`python fix.py`), other interpreters.
 - A program's output flag (`-o`, `--output`) aimed at a `.psc`, and Champollion against a `.pex`
@@ -272,8 +270,14 @@ Coverage and gaps: `docs/guard-coverage.md`.
   judges these like any delete. Retention: `docs/RETENTION.md`.
 - **Resources:** own jobs wait only past 90% CPU or under 3 GiB RAM left, <=8 workers, low priority.
   Physical RAM is primary; commit uses fixed 512/256/128 MiB buffers, never percentages.
-  Games/user-directed work skip admission; games skip floors. See `docs/resource-policy.md`
-  for admission, emergency/disk floors and probes.
+  Games/user-directed work skip admission; games skip floors. Floors and probes:
+  `docs/resource-policy.md`.
+- **No visible helper windows.** Helpers you start (tests, scans, watchers) never pop up a console or
+  take focus: start them hidden (Windows: `CREATE_NO_WINDOW`); never poll by launching shells.
+- **Tool updates are expected.** Check a minimum version or a capability, never an exact one; record
+  versions as provenance. Block a newer tool only for a named, evidenced incompatibility; never downgrade unasked.
+- **Never open a running app's database** (e.g. SkyrimNet's), not even read-only: a reader's lock can make
+  the app's own writes fail and be lost. While it runs use its live interface (API, dashboard, logs).
 
 ### Safety improvement loop
 After every session, near-miss or surprise, ask whether a new guard rule, protection or knowledgebase entry would have caught it -- proactively, when you notice a gap. Record proposals in a "Hook Candidates" section of `KNOWLEDGEBASE.local.md`.
@@ -297,16 +301,9 @@ After every session, near-miss or surprise, ask whether a new guard rule, protec
 3. **Investigate before acting**: Check the knowledgebase, read relevant source files, and web-search for Skyrim/VR-specific quirks before committing to an approach. Skyrim has many built-in bugs and version-specific differences -- things frequently do NOT work as expected.
 4. **Target >= 90% confidence** before touching anything. If below 90%, document what's uncertain and what additional research would raise it.
 5. **Never assume Skyrim SE behavior = Skyrim VR behavior.** Always verify VR-specific differences.
+6. **Name the rollback path** if it breaks, and any guard-coverage gap the task reveals.
 
 The confidence scale (95-100% verified, 80-94% strong, 60-79% research more, < 60% do not proceed) is in `docs/safety-philosophy.md`.
-
-### Investigation checklist (before any change)
-- [ ] Consulted `KNOWLEDGEBASE.md` for known quirks
-- [ ] Read the actual source files involved
-- [ ] Checked if VR differs from SSE for this feature
-- [ ] Web-searched for known issues with this approach
-- [ ] Considered rollback path if the change breaks something
-- [ ] Evaluated whether this task reveals a gap in current guard coverage
 
 ---
 
@@ -355,6 +352,10 @@ Worked examples: `KNOWLEDGEBASE.md`, *Stagger & Bleed — Vanilla Alignment*.
 Every in-game test cycle costs the user real time. Burn your own tokens on verification so theirs aren't wasted on avoidable trial-and-error.
 
 ---
+
+## Reporting Toolkit Defects
+
+A verified defect in this toolkit (not a mod): offer to file it at https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit/issues. Search existing issues first; file only once the user agrees. Give repro, expected vs actual and the version; no secrets or private paths.
 
 ## Core Working Principle: Cognitive Co-Pilot, Not Order-Taker
 
