@@ -8,9 +8,9 @@
   the updater starts trusted it. The updater now drops it before starting anything, including setup's run inside the
   update. Updates from PowerShell and cmd were not affected.
   Because the updater that runs is the one already installed, an install on 4.3.1 to 4.4.2 still has the old one. To
-  update such an install from Git Bash, run the staging step as
-  `env -u PWD python tools/agent-harness.py update-stage --installed-root .` (or run it from PowerShell); the rest of
-  the update is unchanged.
+  update such an install from Git Bash, put `env -u PWD` in front of both update commands:
+  `env -u PWD python tools/agent-harness.py update-stage --installed-root .`, and the same in front of the
+  `update-apply` line the review prints. Or run the update from PowerShell.
 - Shared preservation core pinned to 4c8faab (unchanged).
 
 ## v4.4.2 — 2026-12-07
