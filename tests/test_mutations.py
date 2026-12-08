@@ -13328,9 +13328,11 @@ MUTATIONS += [pytest.param(path, anchor, replacement, "tests/test_setup_agent.py
 _SA = "tests/test_setup_agent.py::"
 MUTATIONS += [pytest.param(path, anchor, replacement, test, id="r441-" + name)
               for path, anchor, replacement, test, name in [
-    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then', "if false; then",
+    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && { [ -n "$GUARDED_UPDATE_PYTHON" ] || [ -n "$UPDATED_BY_HAND" ]; }; then',
+     "if false; then",
      _SA + "test_an_update_sets_up_the_recorded_agents_not_the_ones_on_path", "update-uses-record"),
-    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then', 'if [ "$AGENT_ARG" = "auto" ]; then',
+    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && { [ -n "$GUARDED_UPDATE_PYTHON" ] || [ -n "$UPDATED_BY_HAND" ]; }; then',
+     'if [ "$AGENT_ARG" = "auto" ]; then',
      _SA + "test_a_plain_auto_run_still_follows_path_when_a_record_exists", "only-an-update-reads-it"),
     ("setup.sh", '        UPDATE_AGENTS="$(legacy_agents)"', '        UPDATE_AGENTS=""',
      _SA + "test_an_install_set_up_before_the_record_is_read_from_what_no_update_rewrites", "older-install-read"),
