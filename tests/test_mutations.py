@@ -13326,6 +13326,9 @@ MUTATIONS += [pytest.param(path, anchor, replacement, "tests/test_setup_agent.py
      'THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"\n'
      '[ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""\n',
      "test_only_the_first_setup_by_hand_after_a_4_3_0_update_guesses", "guess-recorded"),
+    ("setup.sh", '[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"',
+     '[ "$AGENT_ARG" = "auto" ] && THIS_RUN="$AGENTS_FOUND"',
+     "test_an_install_set_up_before_the_record_is_read_from_what_no_update_rewrites", "update-records-its-agents-not-path"),
 ]]
 
 # 4.4.1: a toolkit update re-runs setup for the agents this install was set up for; OpenCode hears the session notice.
