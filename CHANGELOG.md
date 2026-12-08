@@ -1,5 +1,17 @@
 # Changelog
 
+## v4.4.3 — unreleased
+
+- **Updating the toolkit works from Git Bash again.** Since 4.3.1, an update run from Git Bash (the shell Claude Code
+  uses on Windows, and Codex, OpenCode or Antigravity when they run Git Bash) stopped at the staging step with "the
+  POSIX root is not absolute". Git Bash hands its working folder to Python in drive form (`C:/...`), and the Git Bash
+  the updater starts trusted it. The updater now drops it before starting anything, including setup's run inside the
+  update. Updates from PowerShell and cmd were not affected.
+  Because the updater that runs is the one already installed, an install on 4.3.1 to 4.4.2 still has the old one. To
+  update such an install from Git Bash, run the staging step as
+  `env -u PWD python tools/agent-harness.py update-stage --installed-root .` (or run it from PowerShell); the rest of
+  the update is unchanged.
+
 ## v4.4.2 — 2026-12-07
 
 - **Launch approval is written into the DevBench skill.** Before every game launch or restart on any runtime (VR, SE,
