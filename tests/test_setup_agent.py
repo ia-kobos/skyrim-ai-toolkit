@@ -781,7 +781,20 @@ def test_setup_run_by_hand_after_a_4_3_0_update_keeps_the_install_s_agents(game_
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
     assert "read from an install set up before 4.4.1 -> configuring: generic (toolkit update)" in r.stdout, r.stdout[:900]
     assert not (game_dir / ".claude" / "settings.local.json").exists()   # red if Claude Code's setup ran
-    assert not (game_dir / RECORD).exists()                              # a guess is never recorded
+    assert (game_dir / RECORD).read_text().split() == ["generic"]        # the guess is recorded (4.4.4)
+
+
+def test_only_the_first_setup_by_hand_after_a_4_3_0_update_guesses(game_dir, tmp_path):
+    """Review of 4.4.4: an unrecorded guess made EVERY later `bash setup.sh` of an updated older install a "toolkit
+    update" that ignored PATH. Recorded, the next run by hand follows PATH as usual."""
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    (game_dir / RECORD).unlink()
+    _applied_upgrade(game_dir)
+    assert plain_auto(game_dir, tmp_path, stubs=("claude",), hide="codex opencode").returncode == 0
+    r = plain_auto(game_dir, tmp_path, stubs=("claude",), hide="codex opencode")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "-> configuring: claude (--agent auto)" in r.stdout, r.stdout[:900]   # red if the guess stays sticky
+    assert (game_dir / RECORD).read_text().split() == ["generic", "claude"]
 
 
 def test_setup_by_hand_on_an_older_install_never_updated_still_follows_path(game_dir, tmp_path):
@@ -828,7 +841,7 @@ def test_an_install_set_up_before_the_record_is_read_from_what_no_update_rewrite
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
     assert "read from an install set up before 4.4.1 -> configuring: claude (toolkit update)" in r.stdout, r.stdout[:900]
     assert configured(game_dir, "CLAUDE.md") and not configured(game_dir, "AGENTS.md")
-    assert not (game_dir / RECORD).exists()                       # a guess is never recorded
+    assert (game_dir / RECORD).read_text().split() == ["claude"]  # the guess is recorded (4.4.4)
 
 
 def test_an_older_generic_install_whose_claude_md_the_update_filled_in_is_not_claude(game_dir, tmp_path):

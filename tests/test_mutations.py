@@ -13322,6 +13322,10 @@ MUTATIONS += [pytest.param(path, anchor, replacement, "tests/test_setup_agent.py
     ("setup.sh", '        && [ -n "$(ls -A "$GAME_DIR/.modding-agent-harness/upgrades" 2>/dev/null)" ]; then',
      "        ; then",
      "test_setup_by_hand_on_an_older_install_never_updated_still_follows_path", "journal-required"),
+    ("setup.sh", 'THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"\n',
+     'THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"\n'
+     '[ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""\n',
+     "test_only_the_first_setup_by_hand_after_a_4_3_0_update_guesses", "guess-recorded"),
 ]]
 
 # 4.4.1: a toolkit update re-runs setup for the agents this install was set up for; OpenCode hears the session notice.
@@ -13339,8 +13343,6 @@ MUTATIONS += [pytest.param(path, anchor, replacement, test, id="r441-" + name)
     ("setup.sh", '    if [ -f "$GAME_DIR/.claude/settings.local.json" ]; then printf',
      '    if [ -f "$GAME_DIR/CLAUDE.md" ]; then printf',
      _SA + "test_an_older_generic_install_whose_claude_md_the_update_filled_in_is_not_claude", "claude-signal-survives-update"),
-    ("setup.sh", '[ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""', "true",
-     _SA + "test_an_install_set_up_before_the_record_is_read_from_what_no_update_rewrites", "guess-not-recorded"),
     ("setup.sh", '[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"', "true",
      _SA + "test_a_plain_run_that_finds_no_agent_does_not_record_everything", "fallback-not-recorded"),
     ("setup.sh", '[ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"',

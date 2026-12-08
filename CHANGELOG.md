@@ -5,8 +5,11 @@
 - **Updating from 4.3.0 keeps your install's agents.** 4.3.0's update steps finish with your agent running
   `bash setup.sh` by hand, and setup then configured every agent it found on PATH (all of them when it found none),
   so an Antigravity install gained Claude Code, Codex and OpenCode files. Setup now recognises an install that an
-  update was just applied to and configures the same agents the updater itself would. Updates from 4.4.x were not
-  affected.
+  update was applied to and that has no agent record yet, and configures the same agents the updater itself would.
+  Updates from 4.3.1 and later were not affected. Not covered: an install updated from 4.3.0 by copying the files over
+  by hand leaves no update record, so a `bash setup.sh` there still follows PATH; use `--agent <name>` instead.
+- An update's agent guess for an install set up by 4.4.0 or older is now recorded (4.4.1 left it unrecorded). It is
+  the same guess every later update would make, and once recorded, `bash setup.sh` run by hand follows PATH again.
 - Example user-folder paths in the docs and comments now read as placeholders, so a personal-data scan of the
   bundle finds none.
 - Shared preservation core pinned to 4c8faab (unchanged).

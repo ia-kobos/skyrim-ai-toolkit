@@ -121,8 +121,9 @@ esac
 # the update renders CLAUDE.md, AGENTS.md and (Windows) .codex/hooks.json for every install BEFORE setup runs, so those
 # say nothing. Claude Code: .claude/settings.local.json, which only a Claude Code setup creates and no update replaces.
 # Otherwise the neutral target (generic and OpenCode set up the same files). Codex is never guessed: the update renders
-# its hooks for every Windows install anyway, so a rendered hooks.json says nothing. Such a guess is used for this
-# update only and never recorded: the record holds only agents a setup was asked for or found on PATH.
+# its hooks for every Windows install anyway, so a rendered hooks.json says nothing. Such a guess is recorded: it is
+# what every later update would read again, and once recorded, a setup run by hand follows PATH again (4.4.4; an
+# unrecorded guess made every later hand run of an updated older install a "toolkit update").
 AGENTS_RECORD="$GAME_DIR/.modding-agent-harness/setup-agents"
 recorded_agents() {
     local word out=""
@@ -1569,11 +1570,10 @@ fi
 # --- Record the agents this run set up, added to what earlier runs recorded (a toolkit update re-runs setup for exactly
 # these; see AGENTS_RECORD above). Best effort: a record that cannot be written leaves an update to read the files.
 RECORD_AGENTS="$(recorded_agents)"
-# An update that guessed (an install set up before 4.4.1) adds nothing: the next update guesses the same way.
+# An update that guessed (an install set up before 4.4.1) records the guess: the next update would guess the same.
 THIS_RUN="${DO_CLAUDE:+claude} ${DO_CODEX:+codex} ${DO_PORTABLE:+generic} ${DO_OPENCODE:+opencode}"
-# The update's guess for an older install is not a choice, and a plain auto run records the agents it FOUND, never
-# the "all" it widens two found agents (or none) to: either would bring back agents at every later update.
-[ "$UPDATE_AGENTS_FROM" = "read from an install set up before 4.4.1" ] && THIS_RUN=""
+# A plain auto run records the agents it FOUND, never the "all" it widens two found agents (or none) to: that would
+# bring back agents at every later update.
 [ "$AGENT_ARG" = "auto" ] && [ -z "$UPDATE_AGENTS_FROM" ] && THIS_RUN="$AGENTS_FOUND"
 for word in $THIS_RUN; do
     case " $RECORD_AGENTS " in *" $word "*) ;; *) RECORD_AGENTS="${RECORD_AGENTS:+$RECORD_AGENTS }$word" ;; esac

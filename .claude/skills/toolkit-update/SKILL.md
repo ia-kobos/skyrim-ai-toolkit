@@ -116,8 +116,8 @@ command it probes is allowed. When the release changes setup or the canary, the 
 `.modding-agent-harness/update-failed.json` (a rollback or the old check failed) or
 `.modding-agent-harness/update-in-flight.json` (an apply is running or was interrupted) means the guards may be
 broken. Staging and applying refuse while either exists. Show the user the file, help them fix the cause (roll back
-the operation it names with `upgrade-rollback`, or re-run `bash setup.sh --agent auto` and
-`python tools/skyguard/update_canary.py --root .`), and only once they confirm it is fixed:
+the operation it names with `upgrade-rollback`, or re-run `bash setup.sh --agent <name>` for each agent listed in `.modding-agent-harness/setup-agents`
+(`auto` would add whatever is on PATH) and `python tools/skyguard/update_canary.py --root .`), and only once they confirm it is fixed:
 
 ```bash
 python tools/agent-harness.py update-clear-failed --installed-root .
