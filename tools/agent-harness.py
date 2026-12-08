@@ -20,7 +20,17 @@ LEGACY_POLICY_FILES = (".claude/hooks/protect-save-access.py", ".claude/hooks/sa
 SKYRIM_LOCAL = (*LEGACY_POLICY_FILES, "skyrim-paths.env", ".claude/skyrim-paths.env")
 
 
+#: Names a Windows Python must not pass on to a Git Bash it starts. Git Bash exports its working folder as PWD, and
+#: MSYS rewrites it to the drive form (C:/...) when it starts Python; a bash started from here trusts an inherited PWD
+#: that names its folder, so its `pwd` (and setup.sh's) said C:/... instead of /c/... and the update refused
+#: ("the POSIX root is not absolute") for every agent running it from Git Bash (4.4.3).
+INHERITED_SHELL_DIRS = ("PWD", "OLDPWD")
+
+
 def main(argv=None):
+    if os.name == "nt":
+        for name in INHERITED_SHELL_DIRS:
+            os.environ.pop(name, None)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check")

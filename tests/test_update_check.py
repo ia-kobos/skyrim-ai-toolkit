@@ -297,6 +297,18 @@ def test_the_render_config_passes_the_renderers_own_checks(tmp_path):
     upgrade_render._config(root, update_check.render_config(root))      # raises on any value it would refuse
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Git Bash's drive-form PWD is a Windows-only shape")
+def test_the_render_config_root_ignores_a_drive_form_pwd_inherited_from_git_bash(tmp_path, monkeypatch):
+    # An agent's Git Bash exports PWD; MSYS hands it to Python as C:/..., and a bash started with it trusts it, so
+    # `pwd` said C:/... and every update from Git Bash refused: "the POSIX root is not absolute" (4.3.1-4.4.2).
+    root = install(tmp_path)
+    monkeypatch.setenv("PWD", root.resolve().as_posix())
+    data = update_check.render_config(root)
+    assert data["root_posix"].startswith("/"), data["root_posix"]
+    from skyguard import upgrade_render
+    upgrade_render._config(root, data)
+
+
 # --- the agent-harness commands --------------------------------------------------------------------------------------
 
 def harness(root, *argv, http=None, monkeypatch=None):
@@ -425,3 +437,13 @@ def test_github_is_asked_at_most_once_a_day(tmp_path):
     release.check(root, update_check.PROFILE, gh, now=1000, environ={})
     release.check(root, update_check.PROFILE, gh, now=1000 + release.INTERVAL - 1, environ={})
     assert len(gh.calls) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Git Bash's drive-form PWD is a Windows-only shape")
+def test_the_harness_never_passes_an_inherited_pwd_to_what_it_starts(tmp_path, monkeypatch):
+    # update-apply runs setup.sh through bash; setup's own `pwd` trusts an inherited PWD exactly as the probe did.
+    root = install(tmp_path)
+    monkeypatch.setenv("PWD", root.resolve().as_posix())
+    monkeypatch.setenv("OLDPWD", root.resolve().as_posix())
+    harness(root, "update-check", "--now", http=GitHub(), monkeypatch=monkeypatch)
+    assert "PWD" not in os.environ and "OLDPWD" not in os.environ

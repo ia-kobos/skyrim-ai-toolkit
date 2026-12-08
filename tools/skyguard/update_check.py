@@ -93,7 +93,10 @@ def render_config(root):
     if os.name == "nt":
         # setup.sh renders the Codex definition using Git Bash's cwd spelling. Drive paths alone miss mounts such as /tmp.
         try:
-            cwd = subprocess.run([shell, "--noprofile", "--norc", "-c", "pwd"], cwd=root.resolve(),
+            # Without PWD/OLDPWD: a Git Bash trusts an inherited PWD naming its folder, and one passed through a
+            # Windows Python is in drive form (C:/...), never the /c/... spelling this needs (4.4.3).
+            env = {k: v for k, v in os.environ.items() if k.upper() not in ("PWD", "OLDPWD")}
+            cwd = subprocess.run([shell, "--noprofile", "--norc", "-c", "pwd"], cwd=root.resolve(), env=env,
                                  stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=10,
                                  creationflags=subprocess.CREATE_NO_WINDOW)
         except (OSError, subprocess.SubprocessError) as exc:
