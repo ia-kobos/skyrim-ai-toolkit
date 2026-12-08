@@ -34,7 +34,7 @@ def test_the_update_answer_names_a_path_a_user_can_follow():
     required inventory that is not shipped, inside a file that tells Claude/Codex to stop reading."""
     readme = _read("README.md")
     assert "For the 4.0 candidate" not in readme and "the private `upgrade-stage`" not in readme
-    assert "pre-update-snapshot.sh" in readme and "bash setup.sh --agent auto" in readme
+    assert "pre-update-snapshot.sh" in readme and "bash setup.sh --agent <the agent you use>" in readme
     upgrading = _read("docs/upgrading-native-hooks.md")
     assert 'tools/agent-harness.py" upgrade-preview --installed-root' in upgrading
     assert "make it from the unpacked folder" in upgrading
