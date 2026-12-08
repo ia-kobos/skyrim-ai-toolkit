@@ -758,6 +758,46 @@ def update_rerun(game, tmp_path, stubs=(), hide=""):
                      env_overrides={"PATH": path_with(stubdir, BIN), "FAKE_WHICH_MISSING": hide})
 
 
+def _applied_upgrade(game):
+    """What 4.3.0's `upgrade-apply` leaves: a journal folder per applied operation."""
+    j = game / ".modding-agent-harness" / "upgrades" / "0c23581ea66f45b49c165fe0dfa2f25f"
+    j.mkdir(parents=True)
+    (j / "journal.json").write_text("{}", encoding="utf-8")
+
+
+def plain_auto(game, tmp_path, stubs=(), hide=""):
+    """`bash setup.sh` with no arguments, as 4.3.0's update steps have the agent run it, PATH holding `stubs`."""
+    return run_setup(game, shim_path=True, env_overrides={
+        "PATH": path_with(stub_bin(tmp_path, **{s: "echo stub" for s in stubs}), BIN), "FAKE_WHICH_MISSING": hide})
+
+
+def test_setup_run_by_hand_after_a_4_3_0_update_keeps_the_install_s_agents(game_dir, tmp_path):
+    """MEASURED 2026-12-08 (real 4.3.0 -> 4.4.3): 4.3.0's update steps end with `setup.sh --agent auto` run by hand,
+    so an Antigravity install gained Claude Code, Codex and OpenCode from PATH."""
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    (game_dir / RECORD).unlink()                                  # 4.3.0 wrote no record
+    _applied_upgrade(game_dir)
+    r = plain_auto(game_dir, tmp_path, stubs=("claude",), hide="codex opencode")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "read from an install set up before 4.4.1 -> configuring: generic (toolkit update)" in r.stdout, r.stdout[:900]
+    assert not (game_dir / ".claude" / "settings.local.json").exists()   # red if Claude Code's setup ran
+    assert not (game_dir / RECORD).exists()                              # a guess is never recorded
+
+
+def test_setup_by_hand_on_an_older_install_never_updated_still_follows_path(game_dir, tmp_path):
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    (game_dir / RECORD).unlink()
+    r = plain_auto(game_dir, tmp_path, stubs=("claude",), hide="codex opencode")
+    assert "-> configuring: claude (--agent auto)" in r.stdout, r.stdout[:900]   # red if no journal still guesses
+
+
+def test_setup_by_hand_with_a_record_follows_path_even_after_an_update(game_dir, tmp_path):
+    assert run_setup(game_dir, args=("--agent", "generic")).returncode == 0
+    _applied_upgrade(game_dir)
+    r = plain_auto(game_dir, tmp_path, stubs=("claude",), hide="codex opencode")
+    assert "-> configuring: claude (--agent auto)" in r.stdout, r.stdout[:900]   # red if the record is ignored
+
+
 def test_every_run_records_the_agents_it_set_up_and_adds_to_the_record(game_dir):
     assert run_setup(game_dir, args=("--agent", "claude")).returncode == 0
     assert (game_dir / RECORD).read_text().split() == ["claude"]

@@ -13311,6 +13311,19 @@ MUTATIONS += [pytest.param(path, anchor, replacement, test, id="cr-" + name)
      "no-pycache"),
 ]]
 
+# 4.4.4: setup run by hand right after a 4.3.0 update (no record, an upgrade journal) keeps the install's agents.
+MUTATIONS += [pytest.param(path, anchor, replacement, "tests/test_setup_agent.py::" + test, id="r444-" + name)
+              for path, anchor, replacement, test, name in [
+    ("setup.sh", "    UPDATED_BY_HAND=1\n", "    UPDATED_BY_HAND=\n",
+     "test_setup_run_by_hand_after_a_4_3_0_update_keeps_the_install_s_agents", "hand-update-detected"),
+    ("setup.sh", 'if [ "$AGENT_ARG" = "auto" ] && [ ! -f "$AGENTS_RECORD" ] \\',
+     'if [ "$AGENT_ARG" = "auto" ] \\',
+     "test_setup_by_hand_with_a_record_follows_path_even_after_an_update", "record-wins"),
+    ("setup.sh", '        && [ -n "$(ls -A "$GAME_DIR/.modding-agent-harness/upgrades" 2>/dev/null)" ]; then',
+     "        ; then",
+     "test_setup_by_hand_on_an_older_install_never_updated_still_follows_path", "journal-required"),
+]]
+
 # 4.4.1: a toolkit update re-runs setup for the agents this install was set up for; OpenCode hears the session notice.
 _SA = "tests/test_setup_agent.py::"
 MUTATIONS += [pytest.param(path, anchor, replacement, test, id="r441-" + name)

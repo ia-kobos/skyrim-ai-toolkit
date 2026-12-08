@@ -138,7 +138,16 @@ legacy_agents() {
     if [ -f "$GAME_DIR/.claude/settings.local.json" ]; then printf 'claude'; else printf 'generic'; fi
 }
 UPDATE_AGENTS_FROM=""
-if [ "$AGENT_ARG" = "auto" ] && [ -n "$GUARDED_UPDATE_PYTHON" ]; then
+# 4.3.0's update steps end with the user's agent running `setup.sh --agent auto` by hand, outside the updater, so no
+# --guarded-update-python arrives (MEASURED 2026-12-08, real 4.3.0 -> 4.4.3 updates: an Antigravity install gained
+# Claude Code, Codex and OpenCode). An install with no record that an upgrade has been applied to is that case: it
+# predates the record (4.4.1), and only an applied upgrade leaves a journal in upgrades/.
+UPDATED_BY_HAND=""
+if [ "$AGENT_ARG" = "auto" ] && [ ! -f "$AGENTS_RECORD" ] \
+        && [ -n "$(ls -A "$GAME_DIR/.modding-agent-harness/upgrades" 2>/dev/null)" ]; then
+    UPDATED_BY_HAND=1
+fi
+if [ "$AGENT_ARG" = "auto" ] && { [ -n "$GUARDED_UPDATE_PYTHON" ] || [ -n "$UPDATED_BY_HAND" ]; }; then
     UPDATE_AGENTS="$(recorded_agents)"
     UPDATE_AGENTS_FROM="recorded by setup"
     if [ -z "$UPDATE_AGENTS" ]; then

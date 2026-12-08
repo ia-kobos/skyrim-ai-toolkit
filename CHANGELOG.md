@@ -1,5 +1,16 @@
 # Changelog
 
+## v4.4.4 — unreleased
+
+- **Updating from 4.3.0 keeps your install's agents.** 4.3.0's update steps finish with your agent running
+  `bash setup.sh` by hand, and setup then configured every agent it found on PATH (all of them when it found none),
+  so an Antigravity install gained Claude Code, Codex and OpenCode files. Setup now recognises an install that an
+  update was just applied to and configures the same agents the updater itself would. Updates from 4.4.x were not
+  affected.
+- Example user-folder paths in the docs and comments now read as placeholders, so a personal-data scan of the
+  bundle finds none.
+- Shared preservation core pinned to 4c8faab (unchanged).
+
 ## v4.4.3 — 2026-12-08
 
 - **Updating the toolkit works from Git Bash again.** Since 4.3.1, an update run from Git Bash (the shell Claude Code
