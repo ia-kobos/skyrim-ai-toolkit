@@ -11,6 +11,7 @@
   update such an install from Git Bash, run the staging step as
   `env -u PWD python tools/agent-harness.py update-stage --installed-root .` (or run it from PowerShell); the rest of
   the update is unchanged.
+- Shared preservation core pinned to 4c8faab (unchanged).
 
 ## v4.4.2 — 2026-12-07
 
