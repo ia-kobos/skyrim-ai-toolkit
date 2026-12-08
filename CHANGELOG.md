@@ -1,6 +1,6 @@
 # Changelog
 
-## v4.4.3 — unreleased
+## v4.4.3 — 2026-12-08
 
 - **Updating the toolkit works from Git Bash again.** Since 4.3.1, an update run from Git Bash (the shell Claude Code
   uses on Windows, and Codex, OpenCode or Antigravity when they run Git Bash) stopped at the staging step with "the
