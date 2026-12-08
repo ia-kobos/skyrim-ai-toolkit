@@ -33,7 +33,7 @@ def _path_pattern(path: str) -> re.Pattern:
         return re.compile(re.escape(h))
     if h.startswith("/"):                                    # /c/Users/... (MSYS)
         drive, rest = h[1], h[2:]
-    else:                                                    # C:/Users/...
+    else:                                                    # C:/Users/<name>/...
         drive, rest = h[0], h[2:]
     parts = [re.escape(p) for p in rest.strip("/").split("/")]
     sep = r"(?:\\\\|\\|/)"                                    # \\  \  /

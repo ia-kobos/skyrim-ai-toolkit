@@ -1381,8 +1381,8 @@ examining nothing.
   merely wrong, it was destroyed — measured:
 
   ```
-  supplied  C:\Users\testuser\AppData\Local\Microsoft\WinGet\Links\jq.exe
-  produced  JQ="C:SERS<TAB>ESTUSERAPPDATAocalmicrosoftwingetinksjq.exe"
+  supplied  C:\Users\%USERNAME%\tools\Local\Links\jq.exe
+  produced  JQ="C:SERS%USERNAME%<TAB>OOLSocalinksjq.exe"
   ```
 
   `\U` switched on upper-casing, `\t` became a literal tab, `\L` switched on

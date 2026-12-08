@@ -24,7 +24,7 @@ credit. "sha256:" + sha256 of the compact canonical JSON (keys sorted recursivel
 MEASURED on codex-cli 0.160.0: this reproduces 11/11 `currentHash` values Codex itself listed
 (tests/fixtures/codex/0.160.0/trust_vectors.json), and both hashes the TUI stored after a real `/hooks`
 approval. The state key is `<absolute hooks.json path>:<snake event>:<group index>:<handler index>`, the
-path in Windows spelling (`C:\\Users\\...\\.codex\\hooks.json`, case as on disk) -- MEASURED from that
+path in Windows spelling (`C:\\Users\\<name>\\.codex\\hooks.json`, case as on disk) -- MEASURED from that
 approval.
 
 A future Codex may change the scheme. When stored hashes exist but NONE matches, every mismatch reads

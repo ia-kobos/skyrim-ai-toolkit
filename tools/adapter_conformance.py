@@ -273,7 +273,7 @@ def run_conformance(adapter_dir, profile: dict, cases: dict, command: Optional[l
     if command is not None and not (isinstance(command, list) and command
                                     and all(isinstance(a, str) and a for a in command)):
         # A command STRING would have to be split, and splitting cuts a path with a space (C:/Program Files,
-        # C:/Users/John Smith) or an apostrophe into several argv words: a false FAILED OPEN on every row.
+        # a user folder whose name has a space) or an apostrophe into several argv words: a false FAILED OPEN on every row.
         return [Row("command", False, 'the command must be a JSON list of argv strings, e.g. ["{PY}", "{DIR}/run.py"]; '
                     "a command string is never split")]
     ids = [c.get("id") for c in listed]

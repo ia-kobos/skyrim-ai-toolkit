@@ -2207,8 +2207,8 @@ and every other backslash is simply dropped. Measured on this toolkit's own
 `setup.sh`:
 
 ```
-supplied  C:\Users\testuser\AppData\Local\Microsoft\WinGet\Links\jq.exe
-produced  C:SERS<TAB>ESTUSERAPPDATAocalmicrosoftwingetinksjq.exe
+supplied  C:\Users\%USERNAME%\tools\Local\Links\jq.exe
+produced  C:SERS%USERNAME%<TAB>OOLSocalinksjq.exe
 ```
 
 There is no error and no non-zero exit -- the substitution "succeeds" and writes
@@ -2223,7 +2223,7 @@ two variables and missed a third, and that third had *three* assignment sites
 (a `which` result, a known-locations loop, and a post-install re-detect), so a
 fix attached to any one of them would still have missed the others.
 
-The same trap exists in Python -- `"C:\Users\..."` in a non-raw string is a
+The same trap exists in Python -- `"C:\Users\you"` in a non-raw string is a
 `\UXXXXXXXX` escape error, and `\t` in a double-quoted string is a tab. Use raw
 strings, or build the separator with `chr(92)`.
 
