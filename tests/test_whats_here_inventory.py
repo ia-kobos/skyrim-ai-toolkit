@@ -111,10 +111,11 @@ def test_inventory_timeout_keeps_effects_success(endpoint):
     import time
     run, replies, _, _ = endpoint
     def inspect(body):
-        if body['kind'] == 'inventory': time.sleep(.3)
+        if body['kind'] == 'inventory': time.sleep(2.5)
         return {'activeEffects': []}
     replies['inspect'] = inspect
-    result = run('effects', '--inventory', '--timeout', '.1')
+    # --timeout bounds every call; 1 s keeps the earlier checks clear of a loaded runner (see test_whats_here).
+    result = run('effects', '--inventory', '--timeout', '1')
     data = json.loads(result.stdout)
     assert result.returncode == 0 and data['ok'] is True
     assert data['inventoryContext']['complete'] is False

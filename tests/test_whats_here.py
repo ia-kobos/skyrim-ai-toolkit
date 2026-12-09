@@ -135,10 +135,13 @@ def test_watch_start_timeout_never_retries_or_stops_unknown_capture(endpoint):
     run, replies, requests, _ = endpoint
     replies['/api/tools']['tools'].append('probe.watch')
     def slow(body):
-        time.sleep(.4)
+        time.sleep(2.5)
         return {'schemaVersion': 1, 'ok': True, 'data': {'captureId': 'unknown'}}
     replies['probe.watch'] = slow
-    result = run('watch', '--timeout', '.1')
+    # --timeout bounds EVERY call, including the health and tool-list checks before the watch starts. At .1 s a
+    # loaded CI runner timed one of those out, so no watch request was ever sent (CI 2026-12-09, "assert 0 == 1").
+    # One second leaves the checks room; only the 2.5 s watch reply can time out.
+    result = run('watch', '--timeout', '1')
     assert result.returncode != 0
     assert len([b for key, b in requests if key == 'probe.watch']) == 1
 
