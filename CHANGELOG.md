@@ -1,6 +1,6 @@
 # Changelog
 
-## v4.4.4 — unreleased
+## v4.4.4 — 2026-12-08
 
 - **Updating from 4.3.0 keeps your install's agents.** 4.3.0's update steps finish with your agent running
   `bash setup.sh` by hand, and setup then configured every agent it found on PATH (all of them when it found none),
